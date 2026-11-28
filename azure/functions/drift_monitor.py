@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from feature_cache import SGT, slot_floor_sgt
+from feature_cache import slot_floor_sgt
 
 if TYPE_CHECKING:
     from azure.storage.blob import ContainerClient

@@ -25,7 +25,6 @@ from enrichment import WEATHER_LATEST_BLOB, fetch_live_rainfall
 from feature_cache import (
     HISTORY_BLOB,
     LATEST_FEATURES_BLOB,
-    SGT,
     detect_sensor_anomalies,
     load_hourly_window,
     slot_floor_sgt,
