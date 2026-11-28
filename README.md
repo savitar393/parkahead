@@ -10,7 +10,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/savitar393/HDBParkingLot/actions/workflows/ci.yml"><img src="https://github.com/savitar393/HDBParkingLot/actions/workflows/ci.yml/badge.svg" alt="CI/CD Status"></a>
+    <a href="https://github.com/savitar393/parkahead/actions/workflows/ci.yml"><img src="https://github.com/savitar393/parkahead/actions/workflows/ci.yml/badge.svg" alt="CI/CD Status"></a>
     <img src="https://img.shields.io/badge/python-3.11%20%7C%203.12-3776AB?logo=python&logoColor=white" alt="Python 3.11 | 3.12">
     <img src="https://img.shields.io/badge/React-18%20%C2%B7%20TypeScript%20%C2%B7%20Vite-61DAFB?logo=react&logoColor=0B1120" alt="React 18 TypeScript Vite">
     <img src="https://img.shields.io/badge/LightGBM-v2%20%C2%B7%2027%20features-4ADE80?logoColor=0B1120" alt="LightGBM v2">
@@ -35,7 +35,7 @@
 
 ## Overview
 
-**ParkAhead** (`HDBParkingLot`) is a serverless data lakehouse, closed-loop MLOps pipeline, and Progressive Web App (PWA) for Singapore HDB parking. It tracks real-time carpark lots and forecasts occupancy at `+1h`, `+2h`, and `+3h`.
+**ParkAhead** (`parkahead`) is a serverless data lakehouse, closed-loop MLOps pipeline, and Progressive Web App (PWA) for Singapore HDB parking. It tracks real-time carpark lots and forecasts occupancy at `+1h`, `+2h`, and `+3h`.
 
 The pipeline polls Singapore HDB availability every 5 minutes. It joins temporal features with HDB facility metadata, MOM public holidays, and live NEA rainfall. Azure Functions serves `P10` to `P90` confidence bands and TreeSHAP factor explanations while tracking live accuracy and rolling-24h PSI drift.
 
@@ -121,7 +121,7 @@ All public `GET` routes return weak HTTP `ETag` headers and support conditional 
 ## Repository Layout
 
 ```text
-HDBParkingLot/
+parkahead/
 ├── .github/workflows/ci.yml           # CI tests, frontend build, Bicep lint, opt-in OIDC deploy
 ├── azure/
 │   ├── adf/                           # ADF ETL, MLOps drift gate, and daily schedule trigger JSONs

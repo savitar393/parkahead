@@ -10,7 +10,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/savitar393/HDBParkingLot/actions/workflows/ci.yml"><img src="https://github.com/savitar393/HDBParkingLot/actions/workflows/ci.yml/badge.svg" alt="Status CI/CD"></a>
+    <a href="https://github.com/savitar393/parkahead/actions/workflows/ci.yml"><img src="https://github.com/savitar393/parkahead/actions/workflows/ci.yml/badge.svg" alt="Status CI/CD"></a>
     <img src="https://img.shields.io/badge/python-3.11%20%7C%203.12-3776AB?logo=python&logoColor=white" alt="Python 3.11 | 3.12">
     <img src="https://img.shields.io/badge/React-18%20%C2%B7%20TypeScript%20%C2%B7%20Vite-61DAFB?logo=react&logoColor=0B1120" alt="React 18 TypeScript Vite">
     <img src="https://img.shields.io/badge/LightGBM-v2%20%C2%B7%2027%20fitur-4ADE80?logoColor=0B1120" alt="LightGBM v2">
@@ -35,7 +35,7 @@
 
 ## Ringkasan
 
-**ParkAhead** (`HDBParkingLot`) adalah platform data lakehouse serverless, sistem MLOps *closed-loop*, dan Progressive Web App (PWA) untuk pemantauan ketersediaan parkir HDB Singapura secara real-time serta prediksi okupansi multi-horizon (`+1h`, `+2h`, `+3h`).
+**ParkAhead** (`parkahead`) adalah platform data lakehouse serverless, sistem MLOps *closed-loop*, dan Progressive Web App (PWA) untuk pemantauan ketersediaan parkir HDB Singapura secara real-time serta prediksi okupansi multi-horizon (`+1h`, `+2h`, `+3h`).
 
 Sistem ini mengambil data resmi ketersediaan parkir HDB setiap 5 menit, memperkaya fitur temporal dengan metadata fasilitas HDB, hari libur nasional MOM Singapura, dan curah hujan live NEA, menyajikan rentang kepercayaan `P10` hingga `P90` beserta penjelasan faktor TreeSHAP melalui Azure Functions, serta memantau akurasi live dan drift PSI seimbang diurnal secara otomatis.
 
@@ -121,7 +121,7 @@ Seluruh endpoint publik `GET` menyertakan header HTTP `ETag` lemah dan mendukung
 ## Struktur Repositori
 
 ```text
-HDBParkingLot/
+parkahead/
 ├── .github/workflows/ci.yml           # Uji CI, build frontend, lint Bicep, dan deploy OIDC opt-in
 ├── azure/
 │   ├── adf/                           # Definisi pipeline ETL, gerbang drift MLOps, dan trigger jadwal harian

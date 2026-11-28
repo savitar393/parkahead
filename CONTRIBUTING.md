@@ -1,4 +1,4 @@
-# Contributing to ParkAhead (HDBParkingLot)
+# Contributing to ParkAhead (`parkahead`)
 
 Contributions, bug reports, and architecture improvements are welcome. Please review the guidelines below before opening a pull request.
 
