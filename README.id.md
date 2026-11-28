@@ -51,23 +51,10 @@ Sistem ini mengambil data resmi ketersediaan parkir HDB setiap 5 menit, memperka
 
 ## Arsitektur
 
-```mermaid
-flowchart LR
-    HDB["data.gov.sg HDB + Curah Hujan NEA"] -->|"Timer (5 menit)"| Poll["Azure Functions: PollHdbAvailability"]
-    Poll --> Bronze["ADLS Gen2: bronze/"]
-    Bronze -->|"Event Grid -> Queue"| Worker["ProcessHdbAvailability"]
-    Worker --> Silver["ADLS Gen2: silver/ & quarantine/"]
-    Worker --> Cache["serving/feature_cache (169j) & forecasts/"]
-    Cache -->|"API ETag / 304"| FuncAPI["Azure Functions HTTP API"]
-    FuncAPI --> PWA["ParkAhead React PWA (Static Web Apps)"]
-    OSRM["OSRM Road Graph Singapura"] -->|"ETA Mengemudi"| PWA
-    Silver -->|"Kompaksi Harian Tanpa Spark"| Gold["ADLS Gen2: gold/ (Parquet + CETAS)"]
-    Gold --> AML["Azure ML cpu-cluster (LightGBM v2)"]
-    AML -->|"Bundel 9 Model Promosi"| Models["ADLS Gen2: models/active/"]
-    Models -->|"ETag Hot-Reload"| Worker
-    ADF["ADF Gerbang Drift Harian (02:30 SGT)"] -->|"Retrain Kondisional"| AML
-    FuncAPI --> Monitor["App Insights & Azure Monitor Alerts"]
-```
+<div align="center">
+  <img src="docs/assets/parkahead-cloud-architecture.png" alt="Arsitektur Cloud dan MLOps ParkAhead di Microsoft Azure" width="100%">
+  <p><em>Sumber diagram yang dapat diedit: <a href="docs/assets/parkahead-cloud-architecture.drawio">docs/assets/parkahead-cloud-architecture.drawio</a></em></p>
+</div>
 
 ---
 
@@ -130,7 +117,7 @@ parkahead/
 │   ├── ml/                            # Trainer Azure ML v2, modul enrichment identik, kompaksi Silver harian
 │   ├── scripts/                       # Skrip PowerShell & Python untuk deploy, training, seeding, dan sinkron NEA
 │   └── synapse/sql/                   # Kueri CETAS analitik Synapse Serverless SQL
-├── docs/assets/                       # Logo wordmark SVG ParkAhead (mode terang & gelap)
+├── docs/assets/                       # Logo wordmark SVG ParkAhead & diagram arsitektur cloud
 ├── sql/                               # View smoke test Synapse dan skrip kredensial Managed Identity
 ├── src/hdb_parking/                   # Paket ingest lokal, validasi, PySpark ETL, dan ML
 ├── tests/                             # Uji pipeline lokal + 14 unit test Azure Functions/ML v2

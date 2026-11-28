@@ -51,23 +51,10 @@ The pipeline polls Singapore HDB availability every 5 minutes. It joins temporal
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    HDB["data.gov.sg HDB + NEA Rainfall"] -->|"Timer (5 min)"| Poll["Azure Functions: PollHdbAvailability"]
-    Poll --> Bronze["ADLS Gen2: bronze/"]
-    Bronze -->|"Event Grid -> Queue"| Worker["ProcessHdbAvailability"]
-    Worker --> Silver["ADLS Gen2: silver/ & quarantine/"]
-    Worker --> Cache["serving/feature_cache (169h) & forecasts/"]
-    Cache -->|"ETag / 304 API"| FuncAPI["Azure Functions HTTP API"]
-    FuncAPI --> PWA["ParkAhead React PWA (Static Web Apps)"]
-    OSRM["OSRM Singapore Road Graph"] -->|"Driving ETA"| PWA
-    Silver -->|"Zero-Spark Daily Compactor"| Gold["ADLS Gen2: gold/ (Parquet + CETAS)"]
-    Gold --> AML["Azure ML cpu-cluster (LightGBM v2)"]
-    AML -->|"Promoted 9-Model Bundle"| Models["ADLS Gen2: models/active/"]
-    Models -->|"ETag Hot-Reload"| Worker
-    ADF["ADF Daily Drift Gate (02:30 SGT)"] -->|"Conditional Retrain"| AML
-    FuncAPI --> Monitor["App Insights & Azure Monitor Alerts"]
-```
+<div align="center">
+  <img src="docs/assets/parkahead-cloud-architecture.png" alt="ParkAhead Cloud and MLOps Architecture on Microsoft Azure" width="100%">
+  <p><em>Editable source: <a href="docs/assets/parkahead-cloud-architecture.drawio">docs/assets/parkahead-cloud-architecture.drawio</a></em></p>
+</div>
 
 ---
 
@@ -130,7 +117,7 @@ parkahead/
 │   ├── ml/                            # Azure ML v2 trainer, enrichment parity module, live Silver compactor
 │   ├── scripts/                       # PowerShell & Python deployment, training, seeding, and NEA sync scripts
 │   └── synapse/sql/                   # Synapse Serverless SQL CETAS analytics queries
-├── docs/assets/                       # Dual-theme ParkAhead wordmark SVGs
+├── docs/assets/                       # Dual-theme ParkAhead wordmark SVGs & architecture diagram
 ├── sql/                               # Synapse smoke views and Managed Identity credential scripts
 ├── src/hdb_parking/                   # Local-first ingestion, validation, PySpark ETL, and ML package
 ├── tests/                             # Local pipeline tests + 14 Azure Functions/ML v2 unit tests
