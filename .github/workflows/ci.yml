@@ -57,8 +57,8 @@ jobs:
       - name: Run full Python test suite (local pipeline + Azure Functions/ML)
         run: pytest -q
 
-      - name: Lint local pipeline package
-        run: ruff check src
+      - name: Lint Python packages (src, azure/functions, azure/ml)
+        run: ruff check src azure/functions azure/ml
 
   frontend-build:
     name: ParkAhead TypeScript & Vite PWA Build
