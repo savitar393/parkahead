@@ -12,3 +12,8 @@ dist/
 /models/
 /notebooks/.ipynb_checkpoints/
 references/
+.agents/
+node_modules/
+web/.env
+*.tsbuildinfo
+/docs/references/

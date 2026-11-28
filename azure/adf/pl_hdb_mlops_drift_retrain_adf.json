@@ -1,0 +1,104 @@
+{
+  "name": "pl_hdb_mlops_drift_retrain_adf",
+  "properties": {
+    "description": "Closed-loop MLOps pipeline: reads ops/drift_report.json from ADLS via MSI and conditionally submits an Azure ML LightGBM vs HGB training & promotion job.",
+    "concurrency": 1,
+    "parameters": {
+      "subscriptionId": {
+        "type": "String",
+        "defaultValue": "7c31f226-2412-4277-9dac-a84d22b3e2e6"
+      },
+      "resourceGroup": {
+        "type": "String",
+        "defaultValue": "rg-hdb-parking"
+      },
+      "amlWorkspaceName": {
+        "type": "String",
+        "defaultValue": "aml-hdb-parking"
+      },
+      "amlComputeName": {
+        "type": "String",
+        "defaultValue": "cpu-cluster"
+      },
+      "codeAssetId": {
+        "type": "String",
+        "defaultValue": "/subscriptions/7c31f226-2412-4277-9dac-a84d22b3e2e6/resourceGroups/rg-hdb-parking/providers/Microsoft.MachineLearningServices/workspaces/aml-hdb-parking/codes/hdb-train-compare/versions/4"
+      },
+      "forceRetrain": {
+        "type": "Bool",
+        "defaultValue": false
+      }
+    },
+    "activities": [
+      {
+        "name": "ReadDriftReport",
+        "type": "WebActivity",
+        "description": "Read latest drift & performance report from ADLS serving/ops/drift_report.json using ADF Managed Identity.",
+        "dependsOn": [],
+        "policy": {
+          "timeout": "00:02:00",
+          "retry": 2,
+          "retryIntervalInSeconds": 15
+        },
+        "typeProperties": {
+          "url": "https://sthdbparking.blob.core.windows.net/serving/ops/drift_report.json",
+          "method": "GET",
+          "headers": {
+            "x-ms-version": "2023-11-03"
+          },
+          "authentication": {
+            "type": "MSI",
+            "resource": "https://storage.azure.com/"
+          }
+        }
+      },
+      {
+        "name": "IfDriftOrForceRetrain",
+        "type": "IfCondition",
+        "dependsOn": [
+          {
+            "activity": "ReadDriftReport",
+            "dependencyConditions": ["Succeeded"]
+          }
+        ],
+        "typeProperties": {
+          "expression": {
+            "value": "@or(equals(pipeline().parameters.forceRetrain, true), equals(activity('ReadDriftReport').output.retrain_recommended, true))",
+            "type": "Expression"
+          },
+          "ifTrueActivities": [
+            {
+              "name": "SubmitAzureMlRetrainJob",
+              "type": "WebActivity",
+              "description": "Submit LightGBM vs HGB comparison & conditional promotion job to Azure ML scale-to-zero Compute Cluster.",
+              "dependsOn": [],
+              "policy": {
+                "timeout": "00:02:00",
+                "retry": 1,
+                "retryIntervalInSeconds": 30
+              },
+              "typeProperties": {
+                "url": {
+                  "value": "@concat('https://management.azure.com/subscriptions/', pipeline().parameters.subscriptionId, '/resourceGroups/', pipeline().parameters.resourceGroup, '/providers/Microsoft.MachineLearningServices/workspaces/', pipeline().parameters.amlWorkspaceName, '/jobs/hdb-retrain-', pipeline().RunId, '?api-version=2024-04-01')",
+                  "type": "Expression"
+                },
+                "method": "PUT",
+                "headers": {
+                  "Content-Type": "application/json"
+                },
+                "body": {
+                  "value": "@json(concat('{\"properties\":{\"jobType\":\"Command\",\"displayName\":\"adf-drift-retrain-', substring(pipeline().RunId, 0, 8), '\",\"experimentName\":\"hdb-parking-forecast-compare\",\"computeId\":\"/subscriptions/', pipeline().parameters.subscriptionId, '/resourceGroups/', pipeline().parameters.resourceGroup, '/providers/Microsoft.MachineLearningServices/workspaces/', pipeline().parameters.amlWorkspaceName, '/computes/', pipeline().parameters.amlComputeName, '\",\"environmentId\":\"/subscriptions/', pipeline().parameters.subscriptionId, '/resourceGroups/', pipeline().parameters.resourceGroup, '/providers/Microsoft.MachineLearningServices/workspaces/', pipeline().parameters.amlWorkspaceName, '/environments/hdb-py311-public/versions/1\",\"codeId\":\"', pipeline().parameters.codeAssetId, '\",\"command\":\"pip install --quiet numpy==1.26.4 pandas==2.2.3 pyarrow==17.0.0 lightgbm==4.6.0 scikit-learn==1.6.1 joblib==1.4.2 azure-identity azure-storage-blob mlflow==2.17.2 azureml-mlflow && python train_compare.py\",\"identity\":{\"identityType\":\"Managed\"}}}'))",
+                  "type": "Expression"
+                },
+                "authentication": {
+                  "type": "MSI",
+                  "resource": "https://management.azure.com/"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

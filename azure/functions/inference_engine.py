@@ -1,0 +1,440 @@
+"""Dual-format inference engine supporting LightGBM (model.txt) and scikit-learn HGB (model.joblib).
+
+Loads the active promoted model and optional v2 auxiliary models (multi-horizon +2h/+3h
+point forecasts and P10/P90 quantile confidence bands) from ADLS Gen2 `models/active/`
+with verified SHA-256 and ETag-based hot-reload. Enriches feature vectors with HDB
+metadata, Singapore MOM public holidays, and live NEA rainfall when required by the
+active model schema, computes LightGBM TreeSHAP (`pred_contrib=True`) explanations,
+and persists immutable hourly forecast snapshots for prospective drift monitoring.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import threading
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+from enrichment import (
+    ENRICHMENT_FEATURES,
+    SGT,
+    enrich_feature_row,
+    format_prediction_explanation,
+)
+
+if TYPE_CHECKING:
+    from azure.storage.blob import ContainerClient
+
+ACTIVE_MANIFEST_BLOB = "active/manifest.json"
+ACTIVE_SCHEMA_BLOB = "active/feature_schema.json"
+FALLBACK_CANDIDATE_MANIFEST = (
+    "registry/hdb-hourly-hgb/candidates/5837c9ec-2434-4c03-bdc0-1a8a74a5f163/manifest.json"
+)
+FORECAST_LATEST_BLOB = "forecasts/latest.json"
+
+_ENRICHMENT_SET = set(ENRICHMENT_FEATURES)
+_LOCK = threading.Lock()
+_CACHED_MODEL: dict[str, Any] = {}
+
+
+def _strip_models_prefix(path: str) -> str:
+    """Convert abfss://models@.../<blob> or relative models/<blob> to container blob name."""
+    if path.startswith("abfss://"):
+        parts = path.split(".dfs.core.windows.net/", 1)
+        if len(parts) == 2:
+            return parts[1].lstrip("/")
+    if path.startswith("models/"):
+        return path[len("models/"):]
+    return path.lstrip("/")
+
+
+def _load_estimator(model_bytes: bytes, model_format: str, model_blob: str):
+    fmt = (model_format or "").lower()
+    if fmt == "lightgbm_txt" or model_blob.endswith(".txt"):
+        import lightgbm as lgb
+
+        booster = lgb.Booster(model_str=model_bytes.decode("utf-8"))
+        return "lightgbm_txt", booster
+
+    import joblib
+
+    loaded = joblib.load(io.BytesIO(model_bytes))
+    if isinstance(loaded, dict):
+        estimator = loaded.get("estimator") or loaded.get("model") or loaded
+    else:
+        estimator = loaded
+    return "sklearn_joblib", estimator
+
+
+def load_active_model(models_container: ContainerClient) -> dict[str, Any]:
+    """Load (or return cached) active model bundle + optional v2 auxiliary models with ETag reload."""
+    from azure.core.exceptions import ResourceNotFoundError
+
+    manifest_blob_name = ACTIVE_MANIFEST_BLOB
+    try:
+        props = models_container.get_blob_client(manifest_blob_name).get_blob_properties()
+    except ResourceNotFoundError:
+        manifest_blob_name = FALLBACK_CANDIDATE_MANIFEST
+        props = models_container.get_blob_client(manifest_blob_name).get_blob_properties()
+
+    etag = props.etag
+    with _LOCK:
+        if _CACHED_MODEL.get("manifest_blob") == manifest_blob_name and _CACHED_MODEL.get("etag") == etag:
+            return _CACHED_MODEL
+
+    manifest_raw = models_container.get_blob_client(manifest_blob_name).download_blob().readall()
+    manifest = json.loads(manifest_raw)
+
+    # Load feature_schema.json if present alongside manifest
+    schema = None
+    schema_blob = manifest.get("feature_schema_blob") or (
+        ACTIVE_SCHEMA_BLOB if manifest_blob_name == ACTIVE_MANIFEST_BLOB else None
+    )
+    if schema_blob:
+        try:
+            schema_raw = models_container.get_blob_client(_strip_models_prefix(schema_blob)).download_blob().readall()
+            schema = json.loads(schema_raw)
+        except ResourceNotFoundError:
+            schema = None
+
+    model_blob = _strip_models_prefix(manifest.get("model_blob") or manifest["model_path"])
+    model_bytes = models_container.get_blob_client(model_blob).download_blob().readall()
+    expected_sha = manifest.get("model_sha256")
+    if expected_sha and sha256(model_bytes).hexdigest() != expected_sha:
+        raise ValueError(f"Model artifact SHA-256 mismatch for {model_blob}")
+
+    model_format, estimator = _load_estimator(model_bytes, manifest.get("model_format", ""), model_blob)
+    features = (schema.get("features") if schema else None) or manifest["features"]
+    cohort = set(manifest.get("cohort") or [])
+
+    # Load optional v2 auxiliary LightGBM models (quantile bands + +2h/+3h horizons)
+    aux_estimators: dict[str, Any] = {}
+    for aux_key, aux_path in (manifest.get("auxiliary_models") or {}).items():
+        if not aux_path:
+            continue
+        aux_blob = _strip_models_prefix(str(aux_path))
+        try:
+            aux_bytes = models_container.get_blob_client(aux_blob).download_blob().readall()
+            _, aux_est = _load_estimator(aux_bytes, "lightgbm_txt", aux_blob)
+            aux_estimators[aux_key] = aux_est
+        except ResourceNotFoundError:
+            continue
+
+    supported_horizons = [1]
+    if "h2_point" in aux_estimators:
+        supported_horizons.append(2)
+    if "h3_point" in aux_estimators:
+        supported_horizons.append(3)
+
+    bundle = {
+        "manifest_blob": manifest_blob_name,
+        "etag": etag,
+        "manifest": manifest,
+        "feature_schema": schema,
+        "model_blob": model_blob,
+        "model_format": model_format,
+        "model_type": manifest.get("model_type", model_format),
+        "model_version": str(manifest.get("model_version", "unknown")),
+        "estimator": estimator,
+        "auxiliary_estimators": aux_estimators,
+        "supported_horizons_hours": supported_horizons,
+        "features": list(features),
+        "cohort": cohort,
+        "loaded_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    with _LOCK:
+        _CACHED_MODEL.clear()
+        _CACHED_MODEL.update(bundle)
+    return bundle
+
+
+def _predict_estimator(estimator: Any, matrix: np.ndarray) -> np.ndarray:
+    preds = estimator.predict(matrix)
+    return np.clip(np.asarray(preds, dtype=np.float64), 0.0, 1.0)
+
+
+def _predict_matrix(bundle: dict[str, Any], matrix: np.ndarray) -> np.ndarray:
+    return _predict_estimator(bundle["estimator"], matrix)
+
+
+def _build_confidence_band(
+    point: float,
+    est_avail: int,
+    p10_raw: float | None,
+    p90_raw: float | None,
+    total: int,
+) -> dict[str, Any] | None:
+    """Enforce monotonic P10 <= point <= P90 occupancy band and matching available-lot bounds."""
+    if p10_raw is None or p90_raw is None:
+        return None
+    lo = max(0.0, min(point, p10_raw, p90_raw))
+    hi = min(1.0, max(point, p10_raw, p90_raw))
+    # Higher occupancy -> fewer available lots; lower occupancy -> more available lots
+    avail_low = max(0, min(est_avail, int(round(total * (1.0 - hi)))))
+    avail_high = max(est_avail, min(total, int(round(total * (1.0 - lo)))))
+    return {
+        "occupancy_p10": round(lo, 6),
+        "occupancy_p90": round(hi, 6),
+        "available_lots_low": avail_low,
+        "available_lots_high": avail_high,
+        "interval_width_pp": round((hi - lo) * 100.0, 2),
+    }
+
+
+def _compute_treeshap_matrix(bundle: dict[str, Any], matrix: np.ndarray) -> np.ndarray | None:
+    if bundle.get("model_format") != "lightgbm_txt":
+        return None
+    try:
+        contribs = bundle["estimator"].predict(matrix, pred_contrib=True)
+    except (TypeError, ValueError, AttributeError):
+        return None
+    arr = np.asarray(contribs, dtype=np.float64)
+    if arr.ndim != 2 or arr.shape[0] != matrix.shape[0]:
+        return None
+    return arr
+
+
+def score_feature_cache(
+    feature_cache_doc: dict[str, Any],
+    bundle: dict[str, Any],
+    *,
+    catalog: dict[str, dict[str, Any]] | None = None,
+    weather: dict[str, Any] | None = None,
+    carpark_ids: list[str] | None = None,
+    now_utc: datetime | None = None,
+) -> dict[str, Any]:
+    """Score carparks from `feature_cache/latest.json` using the active model (+ v2 horizons/quantiles/SHAP)."""
+    now = now_utc or datetime.now(timezone.utc)
+    features_order: list[str] = bundle["features"]
+    cohort: set[str] = bundle["cohort"]
+    aux: dict[str, Any] = bundle.get("auxiliary_estimators") or {}
+    needs_enrichment = any(col in _ENRICHMENT_SET for col in features_order)
+
+    all_carparks: dict[str, dict[str, Any]] = feature_cache_doc.get("carparks", {})
+    target_ids = carpark_ids if carpark_ids is not None else sorted(all_carparks.keys())
+
+    input_sgt_str = feature_cache_doc.get("input_slot_sgt")
+    try:
+        input_slot_dt = datetime.fromisoformat(input_sgt_str) if input_sgt_str else now.astimezone(SGT)
+    except ValueError:
+        input_slot_dt = now.astimezone(SGT)
+
+    target_utc_str = feature_cache_doc.get("target_slot_utc")
+    is_expired = False
+    if target_utc_str:
+        try:
+            is_expired = now >= datetime.fromisoformat(target_utc_str)
+        except ValueError:
+            is_expired = False
+
+    eligible_ids: list[str] = []
+    matrix_rows: list[list[float]] = []
+    results: dict[str, dict[str, Any]] = {}
+
+    for cp in target_ids:
+        feat = all_carparks.get(cp)
+        if feat is None:
+            continue
+        row = (
+            enrich_feature_row(feat, meta=(catalog or {}).get(cp), slot_dt=input_slot_dt, weather=weather)
+            if needs_enrichment
+            else feat
+        )
+        missing = [col for col in features_order if row.get(col) is None]
+        if missing:
+            results[cp] = {
+                "carpark_number": cp,
+                "eligibility": "insufficient_history",
+                "in_trained_cohort": cp in cohort if cohort else True,
+                "missing_features": missing,
+                "current_occupancy_rate": feat.get("occupancy_rate"),
+                "current_lots_available": feat.get("lots_available"),
+                "total_lots": feat.get("total_lots"),
+                "predicted_occupancy_rate": None,
+                "estimated_available_lots": None,
+            }
+            continue
+        eligible_ids.append(cp)
+        matrix_rows.append([float(row[col]) for col in features_order])
+
+    supported_horizons = [1]
+    if "h2_point" in aux:
+        supported_horizons.append(2)
+    if "h3_point" in aux:
+        supported_horizons.append(3)
+
+    if matrix_rows:
+        x = np.asarray(matrix_rows, dtype=np.float32)
+        preds_h1 = _predict_matrix(bundle, x)
+        h1_p10 = _predict_estimator(aux["h1_p10"], x) if "h1_p10" in aux else None
+        h1_p90 = _predict_estimator(aux["h1_p90"], x) if "h1_p90" in aux else None
+
+        horizon_arrays: dict[int, tuple[np.ndarray, np.ndarray | None, np.ndarray | None]] = {}
+        for h in (2, 3):
+            pt_key = f"h{h}_point"
+            if pt_key in aux:
+                horizon_arrays[h] = (
+                    _predict_estimator(aux[pt_key], x),
+                    _predict_estimator(aux[f"h{h}_p10"], x) if f"h{h}_p10" in aux else None,
+                    _predict_estimator(aux[f"h{h}_p90"], x) if f"h{h}_p90" in aux else None,
+                )
+
+        contribs_matrix = _compute_treeshap_matrix(bundle, x)
+        slot_targets = {
+            h: (input_slot_dt + timedelta(hours=h)).isoformat(timespec="seconds")
+            for h in (1, 2, 3)
+        }
+
+        for idx, cp in enumerate(eligible_ids):
+            feat = all_carparks[cp]
+            total = int(feat["total_lots"])
+            curr_avail = int(feat["lots_available"])
+            pred_occ = float(preds_h1[idx])
+            est_avail = max(0, min(total, int(round(total * (1.0 - pred_occ)))))
+            in_cohort = (cp in cohort) if cohort else True
+
+            band_h1 = _build_confidence_band(
+                pred_occ,
+                est_avail,
+                float(h1_p10[idx]) if h1_p10 is not None else None,
+                float(h1_p90[idx]) if h1_p90 is not None else None,
+                total,
+            )
+
+            horizons: dict[str, dict[str, Any]] | None = None
+            if horizon_arrays or band_h1 is not None:
+                horizons = {
+                    "1h": {
+                        "horizon_hours": 1,
+                        "target_slot_sgt": slot_targets[1],
+                        "predicted_occupancy_rate": round(pred_occ, 6),
+                        "estimated_available_lots": est_avail,
+                        "predicted_delta_lots": est_avail - curr_avail,
+                        "confidence_band": band_h1,
+                    }
+                }
+                for h, (pt_arr, p10_arr, p90_arr) in horizon_arrays.items():
+                    ph = float(pt_arr[idx])
+                    est_h = max(0, min(total, int(round(total * (1.0 - ph)))))
+                    band_h = _build_confidence_band(
+                        ph,
+                        est_h,
+                        float(p10_arr[idx]) if p10_arr is not None else None,
+                        float(p90_arr[idx]) if p90_arr is not None else None,
+                        total,
+                    )
+                    horizons[f"{h}h"] = {
+                        "horizon_hours": h,
+                        "target_slot_sgt": slot_targets[h],
+                        "predicted_occupancy_rate": round(ph, 6),
+                        "estimated_available_lots": est_h,
+                        "predicted_delta_lots": est_h - curr_avail,
+                        "confidence_band": band_h,
+                    }
+
+            explanation = (
+                format_prediction_explanation(features_order, contribs_matrix[idx].tolist(), top_k=3)
+                if contribs_matrix is not None
+                else None
+            )
+
+            entry: dict[str, Any] = {
+                "carpark_number": cp,
+                "eligibility": "eligible" if in_cohort else "out_of_cohort_scored",
+                "in_trained_cohort": in_cohort,
+                "current_occupancy_rate": round(float(feat["occupancy_rate"]), 6),
+                "current_lots_available": curr_avail,
+                "total_lots": total,
+                "predicted_occupancy_rate": round(pred_occ, 6),
+                "estimated_available_lots": est_avail,
+                "predicted_delta_lots": est_avail - curr_avail,
+            }
+            if band_h1 is not None:
+                entry["confidence_band"] = band_h1
+            if horizons is not None:
+                entry["horizons"] = horizons
+            if explanation is not None:
+                entry["explanation"] = explanation
+            results[cp] = entry
+
+    weather_context = (
+        {
+            "timestamp_sgt": weather.get("timestamp_sgt"),
+            "rainfall_island_mean_mm": weather.get("rainfall_island_mean_mm"),
+            "is_raining": weather.get("is_raining"),
+            "raining_stations": weather.get("raining_stations"),
+            "station_count": weather.get("station_count"),
+        }
+        if weather
+        else None
+    )
+
+    return {
+        "schema_version": 2 if (aux or needs_enrichment) else 1,
+        "issued_at_utc": now.isoformat(timespec="seconds"),
+        "input_slot_sgt": input_sgt_str,
+        "input_slot_utc": feature_cache_doc.get("input_slot_utc"),
+        "target_slot_sgt": feature_cache_doc.get("target_slot_sgt"),
+        "target_slot_utc": target_utc_str,
+        "is_expired": is_expired,
+        "model_version": bundle["model_version"],
+        "model_type": bundle["model_type"],
+        "model_format": bundle["model_format"],
+        "supported_horizons_hours": supported_horizons,
+        "has_confidence_bands": bool("h1_p10" in aux and "h1_p90" in aux),
+        "weather_context": weather_context,
+        "scored_count": len(eligible_ids),
+        "total_carparks": len(results),
+        "cohort_scored_count": sum(1 for r in results.values() if r["eligibility"] == "eligible"),
+        "predictions": results,
+    }
+
+
+def publish_hourly_forecast_snapshot(
+    serving_container: ContainerClient,
+    forecast_doc: dict[str, Any],
+) -> dict[str, Any]:
+    """Persist the scored forecast snapshot for API serving and retrospective drift auditing."""
+    from azure.storage.blob import ContentSettings
+
+    plain_json = ContentSettings(content_type="application/json")
+    input_slot_sgt = forecast_doc.get("input_slot_sgt")
+    if not input_slot_sgt:
+        return {"forecast_publish_status": "skipped_no_slot"}
+
+    slot_tag = datetime.fromisoformat(input_slot_sgt).strftime("%Y%m%dT%H")
+    slot_blob = f"forecasts/slots/slot={slot_tag}.json"
+    payload = json.dumps(forecast_doc, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    digest = sha256(payload).hexdigest()
+
+    # Keep first issued forecast per exact hour immutable for honest prospective evaluation
+    client = serving_container.get_blob_client(slot_blob)
+    if not client.exists():
+        client.upload_blob(
+            payload,
+            overwrite=False,
+            content_settings=plain_json,
+            metadata={"sha256": digest, "model_version": forecast_doc["model_version"]},
+        )
+        slot_status = "archived_new_hour"
+    else:
+        slot_status = "hour_already_issued"
+
+    serving_container.get_blob_client(FORECAST_LATEST_BLOB).upload_blob(
+        payload,
+        overwrite=True,
+        content_settings=plain_json,
+        metadata={"sha256": digest, "input_slot_sgt": input_slot_sgt},
+    )
+    return {
+        "forecast_publish_status": slot_status,
+        "slot_blob": slot_blob,
+        "scored_count": forecast_doc["scored_count"],
+        "model_version": forecast_doc["model_version"],
+        "supported_horizons_hours": forecast_doc.get("supported_horizons_hours", [1]),
+        "has_confidence_bands": forecast_doc.get("has_confidence_bands", False),
+    }

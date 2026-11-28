@@ -1,0 +1,20 @@
+{
+  "name": "ParkAhead — Singapore HDB Parking Forecast",
+  "short_name": "ParkAhead",
+  "description": "Real-time HDB car park availability and +1h/+2h/+3h ML forecasts with 80% confidence bands across Singapore.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0B1120",
+  "theme_color": "#0B1120",
+  "categories": ["navigation", "travel", "utilities"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

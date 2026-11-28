@@ -1,0 +1,18 @@
+using './main.bicep'
+
+param location = 'eastasia'
+param dataLakeStorageName = 'sthdbparking'
+param functionsStorageName = 'sthdbparkingfunc'
+param appServicePlanName = 'ASP-rghdbparking-b152'
+param functionAppName = 'func-hdb-parking'
+param deploymentContainerName = 'app-package-func-hdb-parking-525003a'
+param appInsightsName = 'func-hdb-parking'
+param eventGridTopicName = 'egt-hdb-live-bronze'
+param keyVaultName = 'kv-hdb-park-ea01'
+param amlWorkspaceName = 'aml-hdb-parking'
+param amlComputeName = 'cpu-cluster'
+param dataFactoryName = 'adf-hdb-parking'
+param staticWebAppName = 'swa-hdb-parking'
+param corsOrigin = '*'
+param enableMonitoringAlerts = false
+param alertEmail = ''

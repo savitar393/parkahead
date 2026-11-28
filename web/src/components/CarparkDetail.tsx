@@ -1,0 +1,762 @@
+import { useEffect, useState } from "react";
+import {
+  X,
+  Navigation,
+  Clock,
+  AlertTriangle,
+  Bookmark,
+  Scale,
+  ExternalLink,
+  Sparkles,
+  TrendingUp,
+  TrendingDown,
+  LocateFixed,
+  Car,
+  Lightbulb,
+} from "lucide-react";
+import {
+  ResponsiveContainer,
+  ComposedChart,
+  Area,
+  Line,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+} from "recharts";
+import {
+  api,
+  fetchDrivingRoute,
+  type AlternativesResponse,
+  type CarparkItem,
+  type DrivingRouteInfo,
+  type ForecastHorizon,
+  type ForecastMeta,
+  type HistoryResponse,
+  type WeatherSnapshot,
+} from "../api";
+import {
+  SAVED_TAGS,
+  availabilityTier,
+  currentAvailabilityRate,
+  expectedDeltaFromNow,
+  forecastAvailabilityRate,
+  forecastAvailableLots,
+  forecastConfidenceBand,
+  formatDistance,
+  formatSgtHour,
+  formatSgtShort,
+  googleMapsDirectionsUrl,
+  horizonForecast,
+  recommendedHorizonForEta,
+  tierColor,
+  tierLabel,
+  type DestinationAnchor,
+} from "../utils/parking";
+
+interface Props {
+  carpark: CarparkItem;
+  forecastMeta: ForecastMeta | null;
+  sourceTimeUtc: string | null;
+  weather: WeatherSnapshot | null;
+  anchor: DestinationAnchor | null;
+  horizon: ForecastHorizon;
+  onHorizonChange: (horizon: ForecastHorizon) => void;
+  isSaved: boolean;
+  savedTag: string | null;
+  isCompared: boolean;
+  onClose: () => void;
+  onSelectCarpark: (id: string) => void;
+  onSaveWithTag: (tag?: string) => void;
+  onToggleCompare: () => void;
+}
+
+export function CarparkDetail({
+  carpark,
+  forecastMeta,
+  sourceTimeUtc,
+  weather,
+  anchor,
+  horizon,
+  onHorizonChange,
+  isSaved,
+  savedTag,
+  isCompared,
+  onClose,
+  onSelectCarpark,
+  onSaveWithTag,
+  onToggleCompare,
+}: Props) {
+  const [historyHours, setHistoryHours] = useState<12 | 24 | 48>(24);
+  const [history, setHistory] = useState<HistoryResponse | null>(null);
+  const [alts, setAlts] = useState<AlternativesResponse | null>(null);
+  const [detailData, setDetailData] = useState<CarparkItem | null>(null);
+  const [routeInfo, setRouteInfo] = useState<DrivingRouteInfo | null>(null);
+  const [routeOriginLabel, setRouteOriginLabel] = useState<string | null>(null);
+  const [etaLoading, setEtaLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [tagMenuOpen, setTagMenuOpen] = useState(false);
+
+  // Merge full detail payload (includes TreeSHAP explanation & data_quality_detail) with list item
+  const activeCp = detailData && detailData.carpark_number === carpark.carpark_number ? detailData : carpark;
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    setLoading(true);
+    Promise.allSettled([
+      api.carparkDetail(carpark.carpark_number, ctrl.signal),
+      api.history(carpark.carpark_number, historyHours, ctrl.signal),
+      api.alternatives(carpark.carpark_number, 1200, ctrl.signal),
+    ]).then(([detRes, histRes, altRes]) => {
+      if (ctrl.signal.aborted) return;
+      if (detRes.status === "fulfilled") setDetailData(detRes.value);
+      setHistory(histRes.status === "fulfilled" ? histRes.value : null);
+      setAlts(altRes.status === "fulfilled" ? altRes.value : null);
+      setLoading(false);
+    });
+    return () => ctrl.abort();
+  }, [carpark.carpark_number, historyHours]);
+
+  // Compute road-network driving ETA automatically when an origin anchor is active
+  useEffect(() => {
+    if (!anchor || carpark.lat === null || carpark.lon === null) {
+      setRouteInfo(null);
+      setRouteOriginLabel(null);
+      return;
+    }
+    const ctrl = new AbortController();
+    setEtaLoading(true);
+    fetchDrivingRoute(anchor.lat, anchor.lon, carpark.lat, carpark.lon, ctrl.signal)
+      .then((info) => {
+        if (ctrl.signal.aborted) return;
+        setRouteInfo(info);
+        setRouteOriginLabel(anchor.label);
+        setEtaLoading(false);
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setEtaLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [anchor, carpark.lat, carpark.lon]);
+
+  const handleCheckMyEta = () => {
+    if (!navigator.geolocation || carpark.lat === null || carpark.lon === null) return;
+    setEtaLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const info = await fetchDrivingRoute(
+          pos.coords.latitude,
+          pos.coords.longitude,
+          carpark.lat!,
+          carpark.lon!
+        );
+        setRouteInfo(info);
+        setRouteOriginLabel("Your location");
+        setEtaLoading(false);
+      },
+      () => setEtaLoading(false),
+      { timeout: 8000 }
+    );
+  };
+
+  const curRate = currentAvailabilityRate(activeCp);
+  const predRate = forecastAvailabilityRate(activeCp, horizon);
+  const predLots = forecastAvailableLots(activeCp, horizon);
+  const predBand = forecastConfidenceBand(activeCp, horizon);
+  const activeHf = horizonForecast(activeCp, horizon);
+  const curTier = availabilityTier(curRate);
+  const predTier = availabilityTier(predRate);
+  const delta = expectedDeltaFromNow(activeCp, horizon);
+  const hasForecast = predRate !== null && predLots !== null;
+  const explanation = activeCp.forecast?.explanation ?? null;
+  const isStuck = activeCp.data_quality_flag === "constant_full" || activeCp.data_quality_flag === "constant_empty";
+
+  const etaHorizon = routeInfo ? recommendedHorizonForEta(routeInfo.durationMin) : 1;
+  const etaLots = forecastAvailableLots(activeCp, etaHorizon);
+  const etaBand = forecastConfidenceBand(activeCp, etaHorizon);
+
+  // Build ComposedChart series: Observed % free + Multi-horizon (+1h/+2h/+3h) forecast + P10-P90 range
+  const chartData: Array<{
+    label: string;
+    observedFreePct: number | null;
+    forecastFreePct: number | null;
+    bandRange: [number, number] | null;
+  }> = [
+    ...(history?.series.map((p) => ({
+      label: p.hour_slot_sgt.slice(11, 16),
+      observedFreePct:
+        p.occupancy_rate !== null ? Number(((1 - p.occupancy_rate) * 100).toFixed(1)) : null,
+      forecastFreePct: null as number | null,
+      bandRange: null as [number, number] | null,
+    })) ?? []),
+  ];
+
+  const availableHorizons: ForecastHorizon[] = ([1, 2, 3] as ForecastHorizon[]).filter(
+    (h) => horizonForecast(activeCp, h) !== null
+  );
+
+  if (availableHorizons.length > 0 && chartData.length > 0) {
+    const last = chartData[chartData.length - 1];
+    if (last.observedFreePct !== null) {
+      last.forecastFreePct = last.observedFreePct;
+      last.bandRange = [last.observedFreePct, last.observedFreePct];
+    }
+    for (const h of availableHorizons) {
+      const hf = horizonForecast(activeCp, h)!;
+      const freePct = Number(((1 - hf.predicted_occupancy_rate) * 100).toFixed(1));
+      const band = hf.confidence_band;
+      // Higher occupancy P90 -> lower free %; lower occupancy P10 -> higher free %
+      const bandLowPct = band ? Number(((1 - band.occupancy_p90) * 100).toFixed(1)) : freePct;
+      const bandHighPct = band ? Number(((1 - band.occupancy_p10) * 100).toFixed(1)) : freePct;
+      const slotLabel = hf.target_slot_sgt
+        ? `${hf.target_slot_sgt.slice(11, 16)} (+${h}h)`
+        : `+${h}h`;
+      chartData.push({
+        label: slotLabel,
+        observedFreePct: null,
+        forecastFreePct: freePct,
+        bandRange: [Math.min(bandLowPct, bandHighPct), Math.max(bandLowPct, bandHighPct)],
+      });
+    }
+  }
+
+  return (
+    <aside className="detail-drawer" aria-label={`Car park details for ${activeCp.carpark_number}`}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
+        <div>
+          <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
+            <h2 className="num" style={{ fontSize: 19, fontWeight: 800 }}>
+              {activeCp.carpark_number}
+            </h2>
+            <span
+              className={`pill ${
+                curTier === "high" ? "pill-high" : curTier === "moderate" ? "pill-mod" : "pill-low"
+              }`}
+            >
+              {tierLabel(curTier)}
+            </span>
+            {activeCp.forecast?.in_trained_cohort && (
+              <span className="pill pill-forecast">
+                <Sparkles size={10} /> Trained Cohort
+              </span>
+            )}
+          </div>
+          <div style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: 3 }}>
+            {activeCp.address ?? "Address unavailable"}
+          </div>
+        </div>
+        <button
+          type="button"
+          className="btn-secondary"
+          style={{ padding: 7 }}
+          onClick={onClose}
+          aria-label="Close details"
+        >
+          <X size={15} />
+        </button>
+      </div>
+
+      {/* Stuck Sensor Data Quality Banner */}
+      {isStuck && (
+        <div className="sensor-banner" role="status">
+          <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+          <div>
+            <strong>
+              Sensor quality alert ({activeCp.data_quality_flag === "constant_full" ? "stuck at 0 free lots" : "stuck at 0% occupied"})
+            </strong>
+            <div style={{ marginTop: 2, color: "var(--text-muted)" }}>
+              No occupancy variation recorded across{" "}
+              {activeCp.data_quality_detail?.observed_hours_checked ?? "48+"} hours. Check nearby
+              alternatives below before driving here.
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Primary Action Row */}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {activeCp.lat !== null && activeCp.lon !== null && (
+          <a
+            href={googleMapsDirectionsUrl(activeCp.lat, activeCp.lon)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn-primary"
+            style={{ flex: 1, padding: "9px 12px", fontSize: 13, textDecoration: "none" }}
+          >
+            <Navigation size={14} /> Get directions <ExternalLink size={12} />
+          </a>
+        )}
+        <button
+          type="button"
+          className={`btn-secondary ${isCompared ? "active-violet" : ""}`}
+          onClick={onToggleCompare}
+        >
+          <Scale size={14} /> {isCompared ? "Comparing" : "Compare"}
+        </button>
+        <button
+          type="button"
+          className={`btn-secondary ${isSaved ? "active-lime" : ""}`}
+          onClick={() => (isSaved ? onSaveWithTag() : setTagMenuOpen((v) => !v))}
+        >
+          <Bookmark size={14} fill={isSaved ? "#BEF264" : "none"} />{" "}
+          {isSaved ? savedTag ?? "Saved" : "Save"}
+        </button>
+      </div>
+
+      {/* Road Driving ETA Strip (OSRM / fallback) */}
+      {activeCp.lat !== null && activeCp.lon !== null && (
+        routeInfo ? (
+          <div className="eta-strip num">
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700, color: "var(--accent)" }}>
+                <Car size={14} /> ~{routeInfo.durationMin} min drive · {formatDistance(routeInfo.distanceM)}
+                <span style={{ fontSize: 10, fontWeight: 500, color: "var(--text-muted)" }}>
+                  ({routeInfo.source === "osrm" ? "Road route" : "Est."})
+                </span>
+              </div>
+              <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2 }}>
+                From {routeOriginLabel ?? "destination"} · Expected at +{etaHorizon}h:{" "}
+                <strong style={{ color: "var(--text)" }}>
+                  {etaLots !== null ? `${etaLots} lots` : `${activeCp.lots_available ?? "—"} now`}
+                </strong>
+                {etaBand ? ` (${etaBand.available_lots_low}–${etaBand.available_lots_high})` : ""}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="btn-secondary"
+            style={{ fontSize: 12, padding: "7px 10px", justifyContent: "space-between" }}
+            onClick={handleCheckMyEta}
+            disabled={etaLoading}
+          >
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <LocateFixed size={13} color="#BEF264" />
+              {etaLoading ? "Calculating road driving ETA..." : "Check driving ETA & arrival forecast"}
+            </span>
+            <span style={{ fontSize: 11, color: "var(--text-muted)" }}>Road route</span>
+          </button>
+        )
+      )}
+
+      {tagMenuOpen && !isSaved && (
+        <div
+          style={{
+            background: "var(--bg)",
+            border: "1px solid var(--border-strong)",
+            borderRadius: "var(--radius-md)",
+            padding: 10,
+            display: "flex",
+            flexDirection: "column",
+            gap: 8,
+          }}
+        >
+          <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Save with label:</div>
+          <div className="preset-row">
+            {SAVED_TAGS.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                className="area-chip"
+                onClick={() => {
+                  onSaveWithTag(tag);
+                  setTagMenuOpen(false);
+                }}
+              >
+                {tag}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Multi-Horizon Forecast (+1h / +2h / +3h) with P10-P90 Confidence Bands */}
+      <div className="detail-section">
+        <div className="detail-section-title">
+          <span>Current vs. Multi-Horizon Forecast</span>
+          {forecastMeta?.is_expired && (
+            <span className="pill pill-mod">
+              <AlertTriangle size={11} /> Expired
+            </span>
+          )}
+        </div>
+
+        <div className="park-card-metrics num">
+          <div className="mini-metric">
+            <div className="mini-metric-label">Available now</div>
+            <div style={{ fontSize: 22, fontWeight: 800, color: tierColor(curTier), marginTop: 2 }}>
+              {activeCp.lots_available ?? "—"}
+              <span style={{ fontSize: 12, fontWeight: 400, color: "var(--text-muted)" }}>
+                {" "}
+                / {activeCp.total_lots ?? "—"}
+              </span>
+            </div>
+            <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+              {curRate !== null ? `${Math.round(curRate * 100)}% available` : "No observation"}
+            </div>
+          </div>
+
+          <div
+            className="mini-metric"
+            style={{ borderColor: hasForecast ? "rgba(167, 139, 250, 0.4)" : "var(--border)" }}
+          >
+            <div className="mini-metric-label" style={{ color: "var(--forecast)" }}>
+              Estimated in +{horizon}h
+            </div>
+            {hasForecast ? (
+              <>
+                <div
+                  style={{ fontSize: 22, fontWeight: 800, color: tierColor(predTier), marginTop: 2 }}
+                >
+                  {predLots}
+                  <span style={{ fontSize: 12, fontWeight: 400, color: "var(--text-muted)" }}>
+                    {" "}
+                    lots
+                  </span>
+                </div>
+                <div
+                  style={{
+                    fontSize: 11.5,
+                    color: (delta ?? 0) >= 0 ? "var(--avail-high)" : "var(--avail-low)",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 3,
+                  }}
+                >
+                  {(delta ?? 0) >= 0 ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
+                  {Math.round(predRate! * 100)}% free (
+                  {(delta ?? 0) >= 0 ? `+${delta}` : delta})
+                </div>
+                {predBand && (
+                  <div style={{ fontSize: 10.5, color: "var(--text-muted)", marginTop: 2 }}>
+                    80% band: {predBand.available_lots_low}–{predBand.available_lots_high} lots
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <div style={{ fontSize: 15, fontWeight: 700, color: "var(--text-muted)", marginTop: 6 }}>
+                  Forecast unavailable
+                </div>
+                <div style={{ fontSize: 11, color: "var(--text-subtle)", marginTop: 2 }}>
+                  Insufficient 168h history for this car park
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* +1h / +2h / +3h Selectable Trajectory Tiles */}
+        {availableHorizons.length > 1 && (
+          <div className="horizon-strip num" role="group" aria-label="Forecast horizon selector">
+            {availableHorizons.map((h) => {
+              const hf = horizonForecast(activeCp, h)!;
+              const d = expectedDeltaFromNow(activeCp, h);
+              const b = hf.confidence_band;
+              return (
+                <button
+                  key={h}
+                  type="button"
+                  className={`horizon-tile ${horizon === h ? "active" : ""}`}
+                  onClick={() => onHorizonChange(h)}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, color: "var(--forecast)", fontWeight: 700 }}>
+                    <span>+{h}h</span>
+                    <span style={{ color: "var(--text-muted)", fontWeight: 400 }}>
+                      {hf.target_slot_sgt ? hf.target_slot_sgt.slice(11, 16) : ""}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 15, fontWeight: 800, color: "var(--text)", marginTop: 2 }}>
+                    {hf.estimated_available_lots}
+                    {d !== null && (
+                      <span
+                        style={{
+                          fontSize: 10.5,
+                          fontWeight: 600,
+                          marginLeft: 4,
+                          color: d >= 0 ? "var(--avail-high)" : "var(--avail-low)",
+                        }}
+                      >
+                        {d >= 0 ? `+${d}` : d}
+                      </span>
+                    )}
+                  </div>
+                  {b && (
+                    <div style={{ fontSize: 10, color: "var(--text-muted)" }}>
+                      {b.available_lots_low}–{b.available_lots_high} lots
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div
+          style={{
+            marginTop: 9,
+            fontSize: 11,
+            color: "var(--text-muted)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 2,
+          }}
+          className="num"
+        >
+          <span>
+            <Clock size={11} style={{ verticalAlign: "-1px", marginRight: 4 }} />
+            Updated: {formatSgtShort(sourceTimeUtc)} · Target:{" "}
+            {formatSgtHour(activeHf?.target_slot_sgt || forecastMeta?.target_slot_sgt)}
+          </span>
+          <span style={{ color: "var(--text-subtle)" }}>
+            LightGBM v2 estimates (incl. HDB facilities, SG holidays &amp; NEA rain{weather?.is_raining ? " — active rain" : ""}).
+          </span>
+        </div>
+      </div>
+
+      {/* TreeSHAP Explainability Section ("Why This Forecast?") */}
+      {explanation && explanation.top_factors.length > 0 && (
+        <div className="detail-section">
+          <div className="detail-section-title">
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <Lightbulb size={13} color="#BEF264" /> Why This Forecast? (+1h TreeSHAP)
+            </span>
+          </div>
+          <p style={{ fontSize: 12, color: "var(--text)", margin: "0 0 10px" }}>
+            {explanation.summary}
+          </p>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {explanation.top_factors.map((f) => {
+              const absImpact = Math.abs(f.impact_pp);
+              const barPct = Math.min(100, Math.max(8, (absImpact / 12) * 100));
+              const isTighter = f.impact_pp > 0;
+              return (
+                <div key={f.feature} className="shap-row">
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5 }}>
+                    <span style={{ color: "var(--text-muted)" }}>{f.label}</span>
+                    <span
+                      className="num"
+                      style={{
+                        fontWeight: 700,
+                        color: isTighter ? "var(--avail-low)" : "var(--avail-high)",
+                      }}
+                    >
+                      {f.impact_pp > 0 ? `+${f.impact_pp.toFixed(1)}` : f.impact_pp.toFixed(1)} pp occ
+                    </span>
+                  </div>
+                  <div className="shap-bar-track">
+                    <div
+                      className="shap-bar-fill"
+                      style={{
+                        width: `${barPct}%`,
+                        background: isTighter ? "var(--avail-low)" : "var(--avail-high)",
+                      }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Availability Trend + Multi-Horizon Confidence Band Chart */}
+      <div className="detail-section">
+        <div className="detail-section-title">
+          <span>Availability Trend &amp; 80% Band (% Free)</span>
+          <div style={{ display: "flex", gap: 4 }}>
+            {([12, 24, 48] as const).map((h) => (
+              <button
+                key={h}
+                type="button"
+                className={`btn-ghost ${historyHours === h ? "active-lime" : ""}`}
+                style={{
+                  padding: "2px 7px",
+                  fontSize: 11,
+                  color: historyHours === h ? "var(--accent)" : "var(--text-muted)",
+                  border: historyHours === h ? "1px solid rgba(190,242,100,0.4)" : "1px solid transparent",
+                }}
+                onClick={() => setHistoryHours(h)}
+              >
+                {h}h
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {loading ? (
+          <div style={{ height: 160, display: "grid", placeItems: "center", color: "var(--text-muted)" }}>
+            Loading trend...
+          </div>
+        ) : chartData.length > 0 ? (
+          <>
+            <div style={{ width: "100%", height: 170 }}>
+              <ResponsiveContainer>
+                <ComposedChart data={chartData} margin={{ top: 6, right: 8, left: -22, bottom: 0 }}>
+                  <CartesianGrid stroke="#243247" strokeDasharray="3 3" />
+                  <XAxis dataKey="label" tick={{ fill: "#94A3B8", fontSize: 10 }} interval="preserveStartEnd" />
+                  <YAxis domain={[0, 100]} tick={{ fill: "#94A3B8", fontSize: 10 }} unit="%" />
+                  <Tooltip
+                    contentStyle={{
+                      background: "#0B1120",
+                      border: "1px solid #344763",
+                      borderRadius: 8,
+                      fontSize: 12,
+                    }}
+                    formatter={(v: any, name: string) => {
+                      if (name === "bandRange" && Array.isArray(v)) {
+                        return [`${v[0]}% – ${v[1]}% free`, "80% Band (P10–P90)"];
+                      }
+                      if (v !== null && v !== undefined) {
+                        return [`${v}% free`, name === "observedFreePct" ? "Observed" : "ML Forecast"];
+                      }
+                      return ["Missing gap", name];
+                    }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="bandRange"
+                    stroke="none"
+                    fill="rgba(167, 139, 250, 0.22)"
+                    isAnimationActive={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="observedFreePct"
+                    stroke="#38BDF8"
+                    strokeWidth={2}
+                    dot={false}
+                    connectNulls={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="forecastFreePct"
+                    stroke="#A78BFA"
+                    strokeWidth={2}
+                    strokeDasharray="4 4"
+                    dot={{ r: 3.5, fill: "#A78BFA" }}
+                  />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 6,
+                fontSize: 11,
+                color: "var(--text-muted)",
+                marginTop: 6,
+              }}
+            >
+              <span>
+                <span className="pa-dot" style={{ background: "#38BDF8", marginRight: 4 }} />
+                Observed &nbsp;
+                <span className="pa-dot" style={{ background: "#A78BFA", marginRight: 4 }} />
+                +1h..+3h &amp; P10–P90
+              </span>
+              {history && history.missing_hours > 0 && (
+                <span className="num">{history.missing_hours} gap(s) preserved</span>
+              )}
+            </div>
+          </>
+        ) : (
+          <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+            Hourly history is unavailable for this car park.
+          </div>
+        )}
+      </div>
+
+      {/* HDB Parking Information */}
+      <div className="detail-section">
+        <div className="detail-section-title">Parking Information</div>
+        <div className="area-chips" style={{ gap: 6 }}>
+          {activeCp.car_park_type && <span className="pill">{activeCp.car_park_type}</span>}
+          {activeCp.type_of_parking_system && (
+            <span className="pill">{activeCp.type_of_parking_system}</span>
+          )}
+          {activeCp.car_park_decks !== null && (
+            <span className="pill num">{activeCp.car_park_decks} decks</span>
+          )}
+          {activeCp.gantry_height !== null && activeCp.gantry_height > 0 ? (
+            <span className="pill num">Gantry {activeCp.gantry_height}m</span>
+          ) : (
+            <span className="pill">Open-air / No gantry limit</span>
+          )}
+          {activeCp.night_parking && (
+            <span className="pill">Night: {activeCp.night_parking}</span>
+          )}
+          {activeCp.free_parking && <span className="pill">Free: {activeCp.free_parking}</span>}
+          {activeCp.short_term_parking && (
+            <span className="pill">Short-term: {activeCp.short_term_parking}</span>
+          )}
+        </div>
+      </div>
+
+      {/* Nearby Alternatives */}
+      <div className="detail-section">
+        <div className="detail-section-title">
+          <span>Nearby Alternatives (&le;1.2 km)</span>
+          {alts?.excluded_constant_full_count ? (
+            <span style={{ fontSize: 10, color: "var(--text-subtle)", fontWeight: 500, textTransform: "none" }}>
+              {alts.excluded_constant_full_count} stuck excluded
+            </span>
+          ) : null}
+        </div>
+        {alts && alts.alternatives.length > 0 ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {alts.alternatives.map((alt) => {
+              const altLots = forecastAvailableLots(alt, horizon) ?? alt.lots_available;
+              return (
+                <button
+                  key={alt.carpark_number}
+                  type="button"
+                  className="park-card"
+                  style={{ padding: "9px 10px", textAlign: "left" }}
+                  onClick={() => onSelectCarpark(alt.carpark_number)}
+                >
+                  <div className="park-card-top">
+                    <div style={{ minWidth: 0 }}>
+                      <div className="num" style={{ fontWeight: 700, fontSize: 13 }}>
+                        {alt.carpark_number}{" "}
+                        <span style={{ fontWeight: 400, color: "var(--text-muted)", fontSize: 11.5 }}>
+                          · {Math.round(alt.distance_m ?? 0)}m
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 11.5,
+                          color: "var(--text-muted)",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                          maxWidth: 210,
+                        }}
+                      >
+                        {alt.address ?? "—"}
+                      </div>
+                    </div>
+                    <div style={{ textAlign: "right" }} className="num">
+                      <div style={{ fontWeight: 700, color: "var(--avail-high)", fontSize: 13.5 }}>
+                        {altLots ?? "—"} lots
+                      </div>
+                      <div style={{ fontSize: 10.5, color: "var(--forecast)" }}>
+                        {forecastAvailableLots(alt, horizon) !== null ? `est. in +${horizon}h` : "now"}
+                      </div>
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+            {loading ? "Finding alternatives..." : "No nearby HDB carparks within 1.2 km."}
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}

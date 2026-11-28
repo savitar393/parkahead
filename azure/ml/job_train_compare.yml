@@ -1,0 +1,16 @@
+$schema: https://azuremlschemas.azureedge.net/latest/commandJob.schema.json
+type: command
+display_name: hdb-parking-train-compare-lgbm-vs-hgb
+experiment_name: hdb-parking-forecast-compare
+description: Train and compare LightGBM vs HistGradientBoostingRegressor on 7-week Gold Parquet and promote the winner to ADLS models/active/.
+code: .
+command: >-
+  pip install --quiet numpy==1.26.4 pandas==2.2.3 pyarrow==17.0.0 lightgbm==4.6.0 scikit-learn==1.6.1 joblib==1.4.2 azure-identity azure-storage-blob mlflow azureml-mlflow &&
+  python train_compare.py
+  --storage-account-url https://sthdbparking.blob.core.windows.net
+  --gold-parquet-prefix history/20260921T0000_20261109T0000/159abf0e-02a2-4bd1-bb2d-0b308ebabc9b/carpark_features_parquet
+  --cohort-size 200
+environment: azureml://registries/azureml/environments/sklearn-1.5/versions/1
+compute: azureml:cpu-cluster
+identity:
+  type: managed

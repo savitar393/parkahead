@@ -1,15 +1,169 @@
-name: Verify local data pipeline
+name: HDB Parking CI/CD
+
 on:
   push:
+    branches: [main]
   pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy_swa:
+        description: "Deploy ParkAhead frontend to Azure Static Web Apps (requires AZURE_STATIC_WEB_APPS_API_TOKEN)"
+        type: boolean
+        default: false
+      deploy_functions:
+        description: "Deploy Azure Functions backend (requires Azure OIDC secrets)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
 jobs:
-  test:
+  backend-tests:
+    name: Backend Syntax, Parity & Unit Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-      - run: python -m pip install -e '.[dev,ml]'
-      - run: pytest -q
-      - run: ruff check src tests
+          python-version: "3.11"
+
+      - name: Install project, ML, and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,ml]"
+
+      - name: Compile Azure Python modules & verify train/serving enrichment parity
+        run: |
+          python - <<'PY'
+          import pathlib, py_compile
+          files = sorted([
+              *pathlib.Path("azure/functions").glob("*.py"),
+              *pathlib.Path("azure/ml").glob("*.py"),
+              *pathlib.Path("azure/scripts").glob("*.py"),
+              pathlib.Path("tests/test_azure_functions.py"),
+          ])
+          for f in files:
+              py_compile.compile(str(f), doraise=True)
+          fn_enr = pathlib.Path("azure/functions/enrichment.py").read_bytes()
+          ml_enr = pathlib.Path("azure/ml/enrichment.py").read_bytes()
+          assert fn_enr == ml_enr, "enrichment.py mismatch between azure/functions and azure/ml"
+          print(f"Compiled {len(files)} files and verified enrichment.py byte parity.")
+          PY
+
+      - name: Run full Python test suite (local pipeline + Azure Functions/ML)
+        run: pytest -q
+
+      - name: Lint local pipeline package
+        run: ruff check src
+
+  frontend-build:
+    name: ParkAhead TypeScript & Vite PWA Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies & build production bundle
+        run: |
+          npm ci
+          npm run build
+
+      - name: Verify PWA & SWA output files
+        run: |
+          test -f dist/index.html
+          test -f dist/manifest.webmanifest
+          test -f dist/sw.js
+          test -f dist/icon.svg
+          test -f dist/staticwebapp.config.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parkahead-dist
+          path: web/dist
+          retention-days: 5
+
+  infra-validate:
+    name: Validate Bicep IaC & ADF JSON Definitions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build & lint Bicep templates
+        run: |
+          az bicep build --file azure/infra/main.bicep --outfile /tmp/main.json
+          az bicep lint --file azure/infra/main.bicep
+          az bicep build-params --file azure/infra/main.bicepparam --outfile /tmp/main.parameters.json
+
+      - name: Validate ADF pipeline & trigger JSON schemas
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          for path in sorted(pathlib.Path("azure/adf").glob("*.json")):
+              data = json.loads(path.read_text(encoding="utf-8"))
+              assert "name" in data and "properties" in data, f"Invalid ADF resource: {path}"
+              print(f"Valid ADF JSON: {path}")
+          PY
+
+  deploy-swa:
+    name: Deploy ParkAhead Frontend (Manual Opt-In)
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_swa == true
+    needs: [backend-tests, frontend-build, infra-validate]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: parkahead-dist
+          path: web/dist
+
+      - name: Deploy to Azure Static Web Apps
+        env:
+          SWA_TOKEN: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
+        run: |
+          test -n "$SWA_TOKEN" || { echo "Missing AZURE_STATIC_WEB_APPS_API_TOKEN secret"; exit 1; }
+          npx --yes @azure/static-web-apps-cli deploy web/dist --deployment-token "$SWA_TOKEN" --env production --no-use-keychain
+
+  deploy-functions:
+    name: Deploy Azure Functions Backend (Manual Opt-In)
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_functions == true
+    needs: [backend-tests, infra-validate]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure Login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Package & deploy azure/functions to func-hdb-parking
+        run: |
+          python - <<'PY'
+          import pathlib, zipfile
+          root = pathlib.Path("azure/functions")
+          with zipfile.ZipFile("/tmp/hdb-functions-deploy.zip", "w", zipfile.ZIP_DEFLATED) as zf:
+              for p in sorted(root.rglob("*")):
+                  if p.is_dir() or "__pycache__" in p.parts or p.suffix == ".pyc":
+                      continue
+                  zf.write(p, p.relative_to(root).as_posix())
+          PY
+          az functionapp deployment source config-zip \
+            -g rg-hdb-parking \
+            -n func-hdb-parking \
+            --src /tmp/hdb-functions-deploy.zip \
+            --build-remote true

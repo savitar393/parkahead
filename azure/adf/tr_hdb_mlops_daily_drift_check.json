@@ -1,0 +1,35 @@
+{
+  "name": "tr_hdb_mlops_daily_drift_check",
+  "properties": {
+    "description": "Opt-in daily schedule trigger (02:30 SGT / 18:30 UTC) for closed-loop MLOps drift check. Only submits an Azure ML retrain job when serving/ops/drift_report.json sets retrain_recommended=true.",
+    "annotations": [
+      "mlops",
+      "opt-in-schedule"
+    ],
+    "runtimeState": "Stopped",
+    "pipelines": [
+      {
+        "pipelineReference": {
+          "referenceName": "pl_hdb_mlops_drift_retrain_adf",
+          "type": "PipelineReference"
+        },
+        "parameters": {
+          "forceRetrain": false
+        }
+      }
+    ],
+    "type": "ScheduleTrigger",
+    "typeProperties": {
+      "recurrence": {
+        "frequency": "Day",
+        "interval": 1,
+        "startTime": "2026-11-28T18:30:00Z",
+        "timeZone": "UTC",
+        "schedule": {
+          "minutes": [30],
+          "hours": [18]
+        }
+      }
+    }
+  }
+}

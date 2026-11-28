@@ -1,0 +1,606 @@
+import { useMemo, useState } from "react";
+import {
+  Search,
+  MapPin,
+  Clock,
+  Sparkles,
+  ArrowRight,
+  Bookmark,
+  LocateFixed,
+  Compass,
+  History,
+  TrendingUp,
+  TrendingDown,
+  CloudRain,
+  Sun,
+  Umbrella,
+} from "lucide-react";
+import type {
+  CarparkItem,
+  ForecastHorizon,
+  ForecastMeta,
+  WeatherSnapshot,
+} from "../api";
+import {
+  POPULAR_AREAS,
+  WEIGHT_PRESETS,
+  addHoursIso,
+  availabilityTier,
+  currentAvailabilityRate,
+  expectedDeltaFromNow,
+  forecastAvailabilityRate,
+  forecastAvailableLots,
+  forecastConfidenceBand,
+  formatSgtHour,
+  formatSgtShort,
+  rankCarparks,
+  tierColor,
+  type DestinationAnchor,
+  type SavedPlace,
+} from "../utils/parking";
+
+interface Props {
+  carparks: CarparkItem[];
+  forecastMeta: ForecastMeta | null;
+  sourceTimeUtc: string | null;
+  weather: WeatherSnapshot | null;
+  savedPlaces: SavedPlace[];
+  recentSearches: string[];
+  mode: "now" | "forecast";
+  horizon: ForecastHorizon;
+  onModeChange: (mode: "now" | "forecast") => void;
+  onHorizonChange: (horizon: ForecastHorizon) => void;
+  onStartSearch: (
+    query: string,
+    anchor: DestinationAnchor | null,
+    mode: "now" | "forecast",
+    horizon?: ForecastHorizon,
+    onlySheltered?: boolean
+  ) => void;
+  onOpenCarpark: (id: string) => void;
+  onNavigateTab: (tab: "explore" | "forecast" | "saved") => void;
+}
+
+export function HomeView({
+  carparks,
+  forecastMeta,
+  sourceTimeUtc,
+  weather,
+  savedPlaces,
+  recentSearches,
+  mode,
+  horizon,
+  onModeChange,
+  onHorizonChange,
+  onStartSearch,
+  onOpenCarpark,
+  onNavigateTab,
+}: Props) {
+  const [query, setQuery] = useState("");
+  const [locError, setLocError] = useState<string | null>(null);
+  const [locating, setLocating] = useState(false);
+
+  const carparkMap = useMemo(() => {
+    const m = new Map<string, CarparkItem>();
+    for (const c of carparks) m.set(c.carpark_number, c);
+    return m;
+  }, [carparks]);
+
+  const suggestions = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (q.length < 2) return { areas: [] as DestinationAnchor[], carparks: [] as CarparkItem[] };
+    const areas = POPULAR_AREAS.filter((a) => a.label.toLowerCase().includes(q)).slice(0, 3);
+    const cps = carparks
+      .filter(
+        (c) =>
+          c.carpark_number.toLowerCase().includes(q) ||
+          (c.address ?? "").toLowerCase().includes(q)
+      )
+      .slice(0, 5);
+    return { areas, carparks: cps };
+  }, [query, carparks]);
+
+  const topSpotlight = useMemo(() => {
+    const eligible = carparks.filter(
+      (c) =>
+        c.data_quality_flag !== "constant_full" &&
+        c.forecast?.in_trained_cohort &&
+        forecastAvailableLots(c, horizon) !== null
+    );
+    return rankCarparks(eligible, {
+      anchor: null,
+      mode,
+      horizon,
+      radiusM: 50000,
+      weights: WEIGHT_PRESETS.balanced,
+    }).slice(0, 4);
+  }, [carparks, mode, horizon]);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = query.trim();
+    if (!trimmed) {
+      onStartSearch("", null, mode, horizon);
+      return;
+    }
+    const matchedArea = POPULAR_AREAS.find((a) =>
+      a.label.toLowerCase().includes(trimmed.toLowerCase())
+    );
+    if (matchedArea) {
+      onStartSearch(matchedArea.label, matchedArea, mode, horizon);
+      return;
+    }
+    const exactCp = carparks.find(
+      (c) => c.carpark_number.toLowerCase() === trimmed.toLowerCase()
+    );
+    if (exactCp && exactCp.lat !== null && exactCp.lon !== null) {
+      onStartSearch(
+        exactCp.carpark_number,
+        { label: exactCp.address || exactCp.carpark_number, lat: exactCp.lat, lon: exactCp.lon, kind: "carpark" },
+        mode,
+        horizon
+      );
+      return;
+    }
+    onStartSearch(trimmed, null, mode, horizon);
+  };
+
+  const handleUseLocation = () => {
+    if (!navigator.geolocation) {
+      setLocError("Location services are unavailable in this browser.");
+      return;
+    }
+    setLocating(true);
+    setLocError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocating(false);
+        onStartSearch(
+          "Near me",
+          {
+            label: "Your location",
+            lat: pos.coords.latitude,
+            lon: pos.coords.longitude,
+            kind: "user",
+          },
+          mode,
+          horizon
+        );
+      },
+      () => {
+        setLocating(false);
+        setLocError("Could not read your location. Try selecting a Singapore area below.");
+      },
+      { timeout: 8000 }
+    );
+  };
+
+  const supportedHorizons = (forecastMeta?.supported_horizons_hours ?? [1, 2, 3]) as ForecastHorizon[];
+
+  return (
+    <div className="pa-page">
+      <div className="pa-container">
+        {/* Main Decision Hero */}
+        <section className="home-hero">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
+            <div>
+              <div className="home-eyebrow">ParkAhead · Predictive Parking Assistant</div>
+              <h1 className="home-heading" style={{ marginTop: 6 }}>
+                Where are you going?
+              </h1>
+              <p className="home-sub">
+                Check live HDB availability and anticipate free lots 1 to 3 hours ahead with 80% confidence ranges.
+              </p>
+            </div>
+            {weather && (
+              <div className={`weather-chip num ${weather.is_raining ? "raining" : ""}`}>
+                {weather.is_raining ? <CloudRain size={14} /> : <Sun size={14} color="#FBBF24" />}
+                <span>
+                  {weather.is_raining
+                    ? `Rain across SG (${weather.rainfall_island_mean_mm.toFixed(1)} mm/h)`
+                    : `Dry across SG (${weather.rainfall_island_mean_mm.toFixed(1)} mm/h)`}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {weather?.is_raining === 1 && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
+                flexWrap: "wrap",
+                padding: "9px 12px",
+                borderRadius: "var(--radius-md)",
+                background: "rgba(56, 189, 248, 0.10)",
+                border: "1px solid rgba(56, 189, 248, 0.35)",
+                fontSize: 12.5,
+              }}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 7, color: "var(--text)" }}>
+                <Umbrella size={15} color="#38BDF8" />
+                Active rain detected by NEA ({weather.raining_stations ?? 0} stations). Sheltered multi-storey or basement parking recommended.
+              </span>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ padding: "5px 10px", fontSize: 12, borderColor: "rgba(56,189,248,0.45)", color: "var(--historical)" }}
+                onClick={() => onStartSearch(query, null, mode, horizon, true)}
+              >
+                Show sheltered only
+              </button>
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <div className="home-search-row">
+              <div className="home-input-wrap">
+                <Search size={17} color="#94A3B8" />
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search destination, street, or car park code (e.g. Tampines, ACB, CSM)..."
+                  aria-label="Search destination or car park"
+                />
+              </div>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={handleUseLocation}
+                disabled={locating}
+              >
+                <LocateFixed size={15} /> {locating ? "Locating..." : "Use my location"}
+              </button>
+              <button type="submit" className="btn-primary">
+                Find parking <ArrowRight size={16} />
+              </button>
+            </div>
+
+            {locError && (
+              <div style={{ fontSize: 12, color: "var(--avail-mod)" }}>{locError}</div>
+            )}
+
+            {/* Instant suggestions dropdown inline */}
+            {(suggestions.areas.length > 0 || suggestions.carparks.length > 0) && (
+              <div
+                style={{
+                  background: "var(--bg)",
+                  border: "1px solid var(--border-strong)",
+                  borderRadius: "var(--radius-md)",
+                  padding: 8,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 4,
+                }}
+              >
+                {suggestions.areas.map((area) => (
+                  <button
+                    key={area.label}
+                    type="button"
+                    className="btn-ghost"
+                    style={{ justifyContent: "space-between", width: "100%", padding: "8px 10px" }}
+                    onClick={() => onStartSearch(area.label, area, mode, horizon)}
+                  >
+                    <span style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--text)" }}>
+                      <MapPin size={14} color="#BEF264" /> {area.label}
+                    </span>
+                    <span style={{ fontSize: 11, color: "var(--text-muted)" }}>Area</span>
+                  </button>
+                ))}
+                {suggestions.carparks.map((cp) => (
+                  <button
+                    key={cp.carpark_number}
+                    type="button"
+                    className="btn-ghost"
+                    style={{ justifyContent: "space-between", width: "100%", padding: "8px 10px" }}
+                    onClick={() => onOpenCarpark(cp.carpark_number)}
+                  >
+                    <span style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--text)" }}>
+                      <strong className="num">{cp.carpark_number}</strong>
+                      <span style={{ color: "var(--text-muted)", fontSize: 12 }}>
+                        {cp.address ?? "Address unavailable"}
+                      </span>
+                    </span>
+                    <span className="num" style={{ color: "var(--avail-high)", fontSize: 12 }}>
+                      {cp.lots_available ?? "—"} free
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* When do you need parking? (Now / +1h / +2h / +3h) */}
+            <div>
+              <div
+                style={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: "var(--text-muted)",
+                  marginBottom: 8,
+                }}
+              >
+                When do you need parking?
+              </div>
+              <div className="time-choice-grid">
+                <button
+                  type="button"
+                  className={`time-choice-card ${mode === "now" ? "selected-now" : ""}`}
+                  onClick={() => onModeChange("now")}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 13.5, color: "var(--text)" }}>
+                      Right now
+                    </div>
+                    <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2 }} className="num">
+                      {formatSgtHour(sourceTimeUtc)}
+                    </div>
+                  </div>
+                  <Clock size={16} color={mode === "now" ? "#BEF264" : "#94A3B8"} />
+                </button>
+
+                {supportedHorizons.map((h) => {
+                  const isSelected = mode === "forecast" && horizon === h;
+                  const targetIso = addHoursIso(forecastMeta?.input_slot_sgt, h);
+                  return (
+                    <button
+                      key={h}
+                      type="button"
+                      className={`time-choice-card ${isSelected ? "selected-forecast" : ""}`}
+                      onClick={() => {
+                        onModeChange("forecast");
+                        onHorizonChange(h);
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: 13.5, color: "var(--text)" }}>
+                          In {h} {h === 1 ? "hour" : "hours"}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2 }} className="num">
+                          {targetIso ? formatSgtHour(targetIso) : `+${h}h forecast`}
+                        </div>
+                      </div>
+                      <Sparkles size={16} color={isSelected ? "#A78BFA" : "#94A3B8"} />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </form>
+
+          {/* Popular Areas */}
+          <div>
+            <div
+              style={{
+                fontSize: 12,
+                fontWeight: 600,
+                color: "var(--text-muted)",
+                marginBottom: 8,
+              }}
+            >
+              Popular Singapore areas
+            </div>
+            <div className="area-chips">
+              {POPULAR_AREAS.slice(0, 8).map((area) => (
+                <button
+                  key={area.label}
+                  type="button"
+                  className="area-chip"
+                  onClick={() => onStartSearch(area.label, area, mode, horizon)}
+                >
+                  {area.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="area-chip"
+                style={{ borderColor: "rgba(190, 242, 100, 0.35)", color: "var(--accent)" }}
+                onClick={() => onNavigateTab("explore")}
+              >
+                <Compass size={12} style={{ verticalAlign: "-1px", marginRight: 5 }} />
+                Explore full map
+              </button>
+            </div>
+          </div>
+
+          {/* Trust Footer */}
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 8,
+              paddingTop: 12,
+              borderTop: "1px solid var(--border)",
+              fontSize: 12,
+              color: "var(--text-muted)",
+            }}
+          >
+            <span>
+              HDB + NEA Open Data · Updated <strong className="num">{formatSgtShort(sourceTimeUtc)}</strong>
+            </span>
+            <span className="pill pill-forecast">
+              <Sparkles size={11} /> {forecastMeta?.model_type ?? "LightGBM"} · Multi-Horizon +1h/+2h/+3h · P10–P90 Bands
+            </span>
+          </div>
+        </section>
+
+        {/* Quick Access Grid */}
+        <div className="home-grid">
+          <section className="pa-card">
+            <div className="pa-card-title">
+              <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Bookmark size={16} color="#BEF264" /> Quick Access
+              </span>
+              {savedPlaces.length > 0 && (
+                <button type="button" className="btn-ghost" onClick={() => onNavigateTab("saved")}>
+                  Manage saved
+                </button>
+              )}
+            </div>
+
+            {savedPlaces.length > 0 ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {savedPlaces.slice(0, 4).map((sp) => {
+                  const cp = carparkMap.get(sp.carpark_number);
+                  const curLots = cp?.lots_available ?? null;
+                  const predLots = cp ? forecastAvailableLots(cp, horizon) : null;
+                  return (
+                    <button
+                      key={sp.carpark_number}
+                      type="button"
+                      className="park-card"
+                      style={{ textAlign: "left" }}
+                      onClick={() => onOpenCarpark(sp.carpark_number)}
+                    >
+                      <div className="park-card-top">
+                        <div>
+                          <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                            <strong className="num">{sp.carpark_number}</strong>
+                            <span className="pill pill-lime">{sp.tag}</span>
+                          </div>
+                          <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
+                            {cp?.address ?? "HDB Car Park"}
+                          </div>
+                        </div>
+                        <div style={{ textAlign: "right" }} className="num">
+                          <div style={{ fontWeight: 700, fontSize: 15, color: "var(--avail-high)" }}>
+                            {curLots ?? "—"} <span style={{ fontSize: 11, fontWeight: 400 }}>now</span>
+                          </div>
+                          <div style={{ fontSize: 12, color: "var(--forecast)" }}>
+                            {predLots !== null ? `${predLots} in ${horizon}h` : "No forecast"}
+                          </div>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div
+                style={{
+                  background: "var(--bg)",
+                  border: "1px dashed var(--border-strong)",
+                  borderRadius: "var(--radius-md)",
+                  padding: 16,
+                  color: "var(--text-muted)",
+                  fontSize: 13,
+                }}
+              >
+                Save frequent spots like <strong>Near home</strong> or <strong>Work</strong> from any
+                car park card to see live and multi-hour predicted lots right here — no account needed.
+              </div>
+            )}
+
+            {recentSearches.length > 0 && (
+              <div style={{ marginTop: 14 }}>
+                <div
+                  style={{
+                    fontSize: 11.5,
+                    color: "var(--text-muted)",
+                    marginBottom: 8,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                >
+                  <History size={13} /> Recent searches
+                </div>
+                <div className="area-chips">
+                  {recentSearches.map((rs) => (
+                    <button
+                      key={rs}
+                      type="button"
+                      className="area-chip"
+                      onClick={() => {
+                        const area = POPULAR_AREAS.find((a) => a.label === rs) ?? null;
+                        onStartSearch(rs, area, mode, horizon);
+                      }}
+                    >
+                      {rs}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Predictive Highlights */}
+          <section className="pa-card">
+            <div className="pa-card-title">
+              <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Sparkles size={16} color="#A78BFA" /> Top Predicted Availability (+{horizon}h)
+              </span>
+              <button type="button" className="btn-ghost" onClick={() => onNavigateTab("forecast")}>
+                View all forecasts
+              </button>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {topSpotlight.map(({ carpark: cp }) => {
+                const curRate = currentAvailabilityRate(cp);
+                const predRate = forecastAvailabilityRate(cp, horizon);
+                const predLots = forecastAvailableLots(cp, horizon);
+                const band = forecastConfidenceBand(cp, horizon);
+                const tier = availabilityTier(predRate ?? curRate);
+                const delta = expectedDeltaFromNow(cp, horizon) ?? 0;
+                return (
+                  <button
+                    key={cp.carpark_number}
+                    type="button"
+                    className="park-card"
+                    style={{ textAlign: "left" }}
+                    onClick={() => onOpenCarpark(cp.carpark_number)}
+                  >
+                    <div className="park-card-top">
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                          <strong className="num">{cp.carpark_number}</strong>
+                          <span className="pill pill-forecast">+{horizon}h</span>
+                        </div>
+                        <div
+                          style={{
+                            fontSize: 12,
+                            color: "var(--text-muted)",
+                            marginTop: 2,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                            maxWidth: 260,
+                          }}
+                        >
+                          {cp.address ?? "—"}
+                        </div>
+                      </div>
+                      <div style={{ textAlign: "right", flexShrink: 0 }} className="num">
+                        <div style={{ fontWeight: 700, fontSize: 15, color: tierColor(tier) }}>
+                          {predLots ?? cp.lots_available ?? "—"} lots
+                        </div>
+                        <div
+                          style={{
+                            fontSize: 11,
+                            color: delta >= 0 ? "var(--avail-high)" : "var(--avail-low)",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 3,
+                          }}
+                        >
+                          {delta >= 0 ? <TrendingUp size={11} /> : <TrendingDown size={11} />}
+                          {delta >= 0 ? `+${delta}` : delta}
+                          {band ? ` · (${band.available_lots_low}–${band.available_lots_high})` : ""}
+                        </div>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

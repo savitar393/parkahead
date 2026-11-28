@@ -1,0 +1,365 @@
+import type {
+  CarparkItem,
+  ConfidenceBand,
+  ForecastHorizon,
+  HorizonForecast,
+} from "../api";
+
+export interface DestinationAnchor {
+  label: string;
+  lat: number;
+  lon: number;
+  kind: "area" | "carpark" | "user";
+}
+
+export interface RecommendationWeights {
+  availabilityRate: number; // default 40
+  distance: number;         // default 35
+  availableLots: number;    // default 25
+}
+
+export type WeightPreset = "balanced" | "nearest" | "most_available";
+
+export const WEIGHT_PRESETS: Record<WeightPreset, RecommendationWeights> = {
+  balanced: { availabilityRate: 40, distance: 35, availableLots: 25 },
+  nearest: { availabilityRate: 20, distance: 65, availableLots: 15 },
+  most_available: { availabilityRate: 50, distance: 15, availableLots: 35 },
+};
+
+export const POPULAR_AREAS: DestinationAnchor[] = [
+  { label: "Tampines", lat: 1.3539, lon: 103.9447, kind: "area" },
+  { label: "Bedok", lat: 1.324, lon: 103.9301, kind: "area" },
+  { label: "Jurong East", lat: 1.3331, lon: 103.7423, kind: "area" },
+  { label: "Ang Mo Kio", lat: 1.3691, lon: 103.8454, kind: "area" },
+  { label: "Bugis / Rochor", lat: 1.301, lon: 103.8541, kind: "area" },
+  { label: "Toa Payoh", lat: 1.3343, lon: 103.8563, kind: "area" },
+  { label: "Woodlands", lat: 1.436, lon: 103.786, kind: "area" },
+  { label: "Clementi", lat: 1.3151, lon: 103.7652, kind: "area" },
+  { label: "Punggol", lat: 1.4043, lon: 103.9025, kind: "area" },
+  { label: "Chinatown / Hong Lim", lat: 1.2848, lon: 103.8455, kind: "area" },
+];
+
+export interface SavedPlace {
+  carpark_number: string;
+  tag: string;
+  savedAt: string;
+}
+
+export const SAVED_TAGS = ["Near home", "Work", "Shopping", "Other"] as const;
+
+export function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371000;
+  const p1 = (lat1 * Math.PI) / 180;
+  const p2 = (lat2 * Math.PI) / 180;
+  const dp = ((lat2 - lat1) * Math.PI) / 180;
+  const dl = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dp / 2) * Math.sin(dp / 2) +
+    Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) * Math.sin(dl / 2);
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+export function isShelteredCarpark(cp: CarparkItem): boolean {
+  const ct = (cp.car_park_type ?? "").toUpperCase();
+  return ct.includes("COVERED") || ct.includes("BASEMENT") || ct.includes("MULTI-STOREY");
+}
+
+export function isStuckSensor(cp: CarparkItem): boolean {
+  return cp.data_quality_flag === "constant_full" || cp.data_quality_flag === "constant_empty";
+}
+
+export function horizonForecast(
+  cp: CarparkItem,
+  horizon: ForecastHorizon = 1
+): HorizonForecast | null {
+  const key = `${horizon}h` as "1h" | "2h" | "3h";
+  const entry = cp.forecast?.horizons?.[key];
+  if (entry) return entry;
+  if (
+    horizon === 1 &&
+    cp.forecast &&
+    cp.forecast.predicted_occupancy_rate !== null &&
+    cp.forecast.estimated_available_lots !== null
+  ) {
+    return {
+      horizon_hours: 1,
+      target_slot_sgt: "",
+      predicted_occupancy_rate: cp.forecast.predicted_occupancy_rate,
+      estimated_available_lots: cp.forecast.estimated_available_lots,
+      predicted_delta_lots: cp.forecast.predicted_delta_lots ?? 0,
+      confidence_band: cp.forecast.confidence_band ?? null,
+    };
+  }
+  return null;
+}
+
+/** Availability fraction = 1 - occupancy_rate (higher is better for drivers). */
+export function currentAvailabilityRate(cp: CarparkItem): number | null {
+  if (cp.occupancy_rate === null || cp.occupancy_rate === undefined) return null;
+  return Math.max(0, Math.min(1, 1 - cp.occupancy_rate));
+}
+
+export function forecastAvailabilityRate(
+  cp: CarparkItem,
+  horizon: ForecastHorizon = 1
+): number | null {
+  const hf = horizonForecast(cp, horizon);
+  const predOcc = hf ? hf.predicted_occupancy_rate : horizon === 1 ? cp.forecast?.predicted_occupancy_rate : null;
+  if (predOcc === null || predOcc === undefined) return null;
+  return Math.max(0, Math.min(1, 1 - predOcc));
+}
+
+export function forecastAvailableLots(
+  cp: CarparkItem,
+  horizon: ForecastHorizon = 1
+): number | null {
+  const hf = horizonForecast(cp, horizon);
+  if (hf) return hf.estimated_available_lots;
+  if (horizon === 1) return cp.forecast?.estimated_available_lots ?? null;
+  return null;
+}
+
+export function forecastConfidenceBand(
+  cp: CarparkItem,
+  horizon: ForecastHorizon = 1
+): ConfidenceBand | null {
+  const hf = horizonForecast(cp, horizon);
+  if (hf?.confidence_band) return hf.confidence_band;
+  if (horizon === 1) return cp.forecast?.confidence_band ?? null;
+  return null;
+}
+
+/** Expected lot change relative to the latest displayed observation (`In Nh - Now`). */
+export function expectedDeltaFromNow(
+  cp: CarparkItem,
+  horizon: ForecastHorizon = 1
+): number | null {
+  const est = forecastAvailableLots(cp, horizon);
+  if (est === null || est === undefined) return null;
+  if (cp.lots_available !== null && cp.lots_available !== undefined) {
+    return est - cp.lots_available;
+  }
+  const hf = horizonForecast(cp, horizon);
+  return hf?.predicted_delta_lots ?? (horizon === 1 ? cp.forecast?.predicted_delta_lots ?? null : null);
+}
+
+/** Pick the forecast horizon best matching a driving ETA (or return 1h for short drives). */
+export function recommendedHorizonForEta(durationMin: number): ForecastHorizon {
+  if (durationMin >= 135) return 3;
+  if (durationMin >= 75) return 2;
+  return 1;
+}
+
+export function addHoursIso(iso: string | null | undefined, addHours: number): string | null {
+  if (!iso) return null;
+  try {
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return null;
+    return new Date(dt.getTime() + addHours * 3600_000).toISOString();
+  } catch {
+    return null;
+  }
+}
+
+export type AvailabilityTier = "high" | "moderate" | "low" | "unavailable";
+
+export function availabilityTier(availRate: number | null): AvailabilityTier {
+  if (availRate === null) return "unavailable";
+  if (availRate > 0.5) return "high";
+  if (availRate >= 0.2) return "moderate";
+  return "low";
+}
+
+export function tierColor(tier: AvailabilityTier): string {
+  switch (tier) {
+    case "high":
+      return "#4ADE80";
+    case "moderate":
+      return "#FBBF24";
+    case "low":
+      return "#FB7185";
+    default:
+      return "#94A3B8";
+  }
+}
+
+export function tierLabel(tier: AvailabilityTier): string {
+  switch (tier) {
+    case "high":
+      return "High availability";
+    case "moderate":
+      return "Moderate";
+    case "low":
+      return "Low availability";
+    default:
+      return "Unavailable";
+  }
+}
+
+export interface ScoredCarpark {
+  carpark: CarparkItem;
+  distanceM: number | null;
+  score: number;
+  reason: string;
+  usedForecast: boolean;
+}
+
+export function rankCarparks(
+  items: CarparkItem[],
+  options: {
+    anchor: DestinationAnchor | null;
+    mode: "now" | "forecast";
+    horizon?: ForecastHorizon;
+    radiusM: number;
+    weights: RecommendationWeights;
+  }
+): ScoredCarpark[] {
+  const { anchor, mode, radiusM, weights } = options;
+  const horizon: ForecastHorizon = options.horizon ?? 1;
+  const wSum = Math.max(1, weights.availabilityRate + weights.distance + weights.availableLots);
+  const wRate = weights.availabilityRate / wSum;
+  const wDist = weights.distance / wSum;
+  const wLots = weights.availableLots / wSum;
+
+  const scored: ScoredCarpark[] = [];
+
+  for (const cp of items) {
+    let distM: number | null = null;
+    if (anchor) {
+      if (cp.lat === null || cp.lon === null) continue;
+      distM = haversineMeters(anchor.lat, anchor.lon, cp.lat, cp.lon);
+      if (distM > radiusM) continue;
+    }
+
+    const curRate = currentAvailabilityRate(cp);
+    const predRate = forecastAvailabilityRate(cp, horizon);
+    const predLots = forecastAvailableLots(cp, horizon);
+    const hasForecast = predRate !== null && predLots !== null;
+    const usePred = mode === "forecast" && hasForecast;
+
+    const effRate = usePred ? predRate! : (curRate ?? 0);
+    const effLots = usePred ? predLots! : (cp.lots_available ?? 0);
+
+    const rateScore = Math.max(0, Math.min(1, effRate));
+    const lotsScore = Math.min(1, effLots / 120);
+    const distScore = distM !== null ? Math.max(0, 1 - distM / radiusM) : 0.5;
+
+    // Slight penalty when forecast mode is requested without coverage, or when sensor is stuck
+    const coverageBonus = mode === "forecast" && !hasForecast ? -0.08 : 0;
+    const sensorPenalty = cp.data_quality_flag === "constant_full" ? -0.35 : 0;
+    const totalScore = Math.max(
+      0,
+      Math.min(
+        100,
+        (rateScore * wRate + distScore * wDist + lotsScore * wLots + coverageBonus + sensorPenalty) * 100
+      )
+    );
+
+    const delta = expectedDeltaFromNow(cp, horizon);
+    let reason = "Balanced availability and access";
+    if (cp.data_quality_flag === "constant_full") {
+      reason = "Sensor stuck at 0 lots (>=48h) — verify on site";
+    } else if (mode === "forecast" && !hasForecast) {
+      reason = "Forecast unavailable — ranked by latest observation";
+    } else if (delta !== null && delta >= 10) {
+      reason = `Availability expected to improve (+${delta} lots in ${horizon}h)`;
+    } else if (distM !== null && distM <= 450 && effRate >= 0.35) {
+      reason = `Close to destination (${Math.round(distM)}m) with steady lots`;
+    } else if (effRate >= 0.6) {
+      reason = `High expected availability (${Math.round(effRate * 100)}% free)`;
+    } else if (effRate < 0.2) {
+      reason = "Limited expected availability";
+    } else if (delta !== null && delta <= -10) {
+      reason = `Filling up soon (${delta} lots expected in ${horizon}h)`;
+    }
+
+    scored.push({
+      carpark: cp,
+      distanceM: distM,
+      score: Number(totalScore.toFixed(1)),
+      reason,
+      usedForecast: usePred,
+    });
+  }
+
+  scored.sort((a, b) => b.score - a.score || (a.distanceM ?? 99999) - (b.distanceM ?? 99999));
+  return scored;
+}
+
+export function formatSgtShort(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  try {
+    return (
+      new Date(iso).toLocaleString("en-SG", {
+        timeZone: "Asia/Singapore",
+        month: "short",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }) + " SGT"
+    );
+  } catch {
+    return iso;
+  }
+}
+
+export function formatSgtHour(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  try {
+    return (
+      new Date(iso).toLocaleString("en-SG", {
+        timeZone: "Asia/Singapore",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }) + " SGT"
+    );
+  } catch {
+    return iso;
+  }
+}
+
+export function googleMapsDirectionsUrl(lat: number, lon: number): string {
+  return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}`;
+}
+
+export function formatDistance(meters: number | null): string {
+  if (meters === null) return "";
+  if (meters < 1000) return `${Math.round(meters)} m`;
+  return `${(meters / 1000).toFixed(2)} km`;
+}
+
+export function loadSavedPlaces(): SavedPlace[] {
+  try {
+    const raw = localStorage.getItem("parkahead_saved_v1");
+    return raw ? (JSON.parse(raw) as SavedPlace[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function persistSavedPlaces(list: SavedPlace[]): void {
+  try {
+    localStorage.setItem("parkahead_saved_v1", JSON.stringify(list));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadRecentSearches(): string[] {
+  try {
+    const raw = localStorage.getItem("parkahead_recent_v1");
+    return raw ? (JSON.parse(raw) as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function persistRecentSearches(list: string[]): void {
+  try {
+    localStorage.setItem("parkahead_recent_v1", JSON.stringify(list.slice(0, 6)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}

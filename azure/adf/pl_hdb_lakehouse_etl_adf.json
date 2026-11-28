@@ -1,0 +1,159 @@
+{
+  "name": "pl_hdb_lakehouse_etl_adf",
+  "properties": {
+    "description": "Top-level ADF orchestrator: runs Synapse Spark Bronze->Silver Delta->Gold Parquet pipeline and refreshes Gold Serverless analytics.",
+    "concurrency": 1,
+    "parameters": {
+      "synapseWorkspaceName": {
+        "type": "String",
+        "defaultValue": "syn-hdb-parking"
+      },
+      "synapsePipelineName": {
+        "type": "String",
+        "defaultValue": "pl_hdb_hourly"
+      },
+      "inputSlotSgt": {
+        "type": "String",
+        "defaultValue": ""
+      }
+    },
+    "variables": {
+      "synapseStatus": {
+        "type": "String",
+        "defaultValue": "Queued"
+      }
+    },
+    "activities": [
+      {
+        "name": "StartSynapseLakehouseEtl",
+        "type": "WebActivity",
+        "description": "Trigger Synapse Spark Bronze->Silver->Gold pipeline using ADF Managed Identity.",
+        "dependsOn": [],
+        "policy": {
+          "timeout": "00:02:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 30
+        },
+        "typeProperties": {
+          "url": {
+            "value": "@concat('https://', pipeline().parameters.synapseWorkspaceName, '.dev.azuresynapse.net/pipelines/', uriComponent(pipeline().parameters.synapsePipelineName), '/createRun?api-version=2020-12-01')",
+            "type": "Expression"
+          },
+          "method": "POST",
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "value": "@if(empty(pipeline().parameters.inputSlotSgt), '{}', concat('{\"input_slot_sgt\":\"', pipeline().parameters.inputSlotSgt, '\"}'))",
+            "type": "Expression"
+          },
+          "turnOffAsync": true,
+          "authentication": {
+            "type": "MSI",
+            "resource": "https://dev.azuresynapse.net/"
+          }
+        }
+      },
+      {
+        "name": "WaitForSynapseEtl",
+        "type": "Until",
+        "dependsOn": [
+          {
+            "activity": "StartSynapseLakehouseEtl",
+            "dependencyConditions": ["Succeeded"]
+          }
+        ],
+        "typeProperties": {
+          "expression": {
+            "value": "@not(contains(createArray('Queued','InProgress','Canceling','Cancelling'), variables('synapseStatus')))",
+            "type": "Expression"
+          },
+          "timeout": "00:45:00",
+          "activities": [
+            {
+              "name": "WaitBeforePoll",
+              "type": "Wait",
+              "dependsOn": [],
+              "typeProperties": {
+                "waitTimeInSeconds": 45
+              }
+            },
+            {
+              "name": "PollSynapseRun",
+              "type": "WebActivity",
+              "dependsOn": [
+                {
+                  "activity": "WaitBeforePoll",
+                  "dependencyConditions": ["Succeeded"]
+                }
+              ],
+              "policy": {
+                "timeout": "00:02:00",
+                "retry": 2,
+                "retryIntervalInSeconds": 30
+              },
+              "typeProperties": {
+                "url": {
+                  "value": "@concat('https://', pipeline().parameters.synapseWorkspaceName, '.dev.azuresynapse.net/pipelineruns/', activity('StartSynapseLakehouseEtl').output.runId, '?api-version=2020-12-01')",
+                  "type": "Expression"
+                },
+                "method": "GET",
+                "authentication": {
+                  "type": "MSI",
+                  "resource": "https://dev.azuresynapse.net/"
+                }
+              }
+            },
+            {
+              "name": "SetSynapseStatus",
+              "type": "SetVariable",
+              "dependsOn": [
+                {
+                  "activity": "PollSynapseRun",
+                  "dependencyConditions": ["Succeeded"]
+                }
+              ],
+              "typeProperties": {
+                "variableName": "synapseStatus",
+                "value": {
+                  "value": "@activity('PollSynapseRun').output.status",
+                  "type": "Expression"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "VerifySynapseEtlSucceeded",
+        "type": "IfCondition",
+        "dependsOn": [
+          {
+            "activity": "WaitForSynapseEtl",
+            "dependencyConditions": ["Succeeded"]
+          }
+        ],
+        "typeProperties": {
+          "expression": {
+            "value": "@equals(variables('synapseStatus'), 'Succeeded')",
+            "type": "Expression"
+          },
+          "ifFalseActivities": [
+            {
+              "name": "FailLakehouseEtl",
+              "type": "Fail",
+              "dependsOn": [],
+              "typeProperties": {
+                "errorCode": "SYNAPSE_ETL_FAILED",
+                "message": {
+                  "value": "@concat('Synapse run ', activity('StartSynapseLakehouseEtl').output.runId, ' ended with status: ', variables('synapseStatus'))",
+                  "type": "Expression"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
