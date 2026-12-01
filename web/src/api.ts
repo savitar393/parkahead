@@ -114,6 +114,14 @@ export interface HistoryPoint {
   lots_available: number | null;
   occupancy_rate: number | null;
   missing: boolean;
+  predicted_occupancy_rate?: number | null;
+  predicted_available_lots?: number | null;
+}
+
+export interface ForecastAccuracySummary {
+  paired_hours: number;
+  mae_lots: number | null;
+  mae_pp: number | null;
 }
 
 export interface HistoryResponse {
@@ -122,6 +130,7 @@ export interface HistoryResponse {
   observed_hours: number;
   missing_hours: number;
   latest_slot_sgt: string;
+  forecast_accuracy?: ForecastAccuracySummary | null;
   series: HistoryPoint[];
 }
 

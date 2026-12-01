@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { Footprints, Navigation } from "lucide-react";
 import type { CarparkItem, ForecastHorizon } from "../api";
 import { findHdbBlock } from "../utils/hdbBlock";
+import { estimateHdbFee } from "../utils/fees";
 import {
   VISIT_RADIUS_M, forecastAvailableLots, formatDistance, formatSgtShort, googleMapsDirectionsUrl,
-  planVisit, type DestinationAnchor,
+  parkingConfidenceVerdict, planVisit, type DestinationAnchor,
 } from "../utils/parking";
 
 type Lookup = { status: "loading" | "missing" | "failed" } | { status: "found"; block: DestinationAnchor };
@@ -49,6 +50,8 @@ export function VisitPlan({ postal, carparks, loading, mode, horizon, targetTime
 
   const { block } = lookup;
   const now = Date.now();
+  const parsedTarget = targetTime ? Date.parse(targetTime) : NaN;
+  const arrivalMs = group?.arrival ?? (mode === "forecast" && Number.isFinite(parsedTarget) ? parsedTarget : now);
   const choices = waitingMessage ? [] : planVisit(carparks, block, mode, horizon, targetTime, now, group);
   const expired = mode === "forecast" && !(Date.parse(targetTime ?? "") > now);
   return (
@@ -71,11 +74,35 @@ export function VisitPlan({ postal, carparks, loading, mode, horizon, targetTime
             {choices.map(({ carpark, distanceM }, idx) => {
               const { lat, lon, carpark_number: id } = carpark;
               const lots = mode === "forecast" ? forecastAvailableLots(carpark, horizon) : carpark.lots_available;
+              const verdict = parkingConfidenceVerdict(carpark, horizon, mode);
+              const fee2h = estimateHdbFee(carpark, arrivalMs, 120);
               const walk = `https://www.google.com/maps/dir/?api=1&origin=${lat},${lon}&destination=${block.lat},${block.lon}&travelmode=walking`;
               return (
                 <article className="visit-option" key={id}>
                   <h3>{idx === 0 ? "First choice" : "Backup"} · {id}</h3>
                   <strong>{carpark.address || id}</strong>
+                  <div className="visit-meta-pills">
+                    <span
+                      className={`pill ${
+                        verdict.level === "safe"
+                          ? "pill-high"
+                          : verdict.level === "risk" || verdict.level === "caution"
+                          ? "pill-mod"
+                          : verdict.level === "full"
+                          ? "pill-low"
+                          : ""
+                      }`}
+                      title={verdict.detail}
+                    >
+                      {verdict.label}
+                    </span>
+                    <span
+                      className={`pill num ${fee2h.isFreeEntireStay ? "pill-high" : ""}`}
+                      title={fee2h.rateHint}
+                    >
+                      {fee2h.isFreeEntireStay ? "FREE for 2h (Sun/PH)" : `Est. 2h: ${fee2h.formatted}`}
+                    </span>
+                  </div>
                   <p><b>{lots}</b> {mode === "forecast" ? "lots forecast" : "lots reported"} · {formatDistance(distanceM)} straight-line distance</p>
                   <p>Visitor parking · {carpark.short_term_parking?.toLowerCase()}</p>
                   <div className="visit-directions">

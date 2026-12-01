@@ -96,3 +96,69 @@ test("an invitation moves from advance planning to a matching forecast and then 
   assert.equal(eventWindow(eventAt, meta, eventAt - 5 * 60_000).kind, "live");
   assert.equal(eventWindow(eventAt, meta, eventAt + 60_000).kind, "past");
 });
+
+test("estimates official HDB fees for standard, central peak, Sun/PH free, and overnight cap", async () => {
+  const { estimateHdbFee, estimateOvernightHdbFee } = await server.ssrLoadModule("/src/utils/fees.ts");
+  const bedok = carpark("B84", { lat: 1.326, lon: 103.933, free_parking: "SUN & PH FR 7AM-10.30PM", night_parking: "YES" });
+  const bugis = carpark("ACB", { lat: 1.301, lon: 103.854, free_parking: "NO", night_parking: "YES" });
+
+  // Tuesday 10:00 SGT (2h stay = 4 blocks)
+  const tueMorning = Date.parse("2026-12-01T10:00:00+08:00");
+  assert.equal(estimateHdbFee(bedok, tueMorning, 120).totalSgd, 2.4);
+  assert.equal(estimateHdbFee(bugis, tueMorning, 120).totalSgd, 4.8);
+
+  // Sunday 10:00 SGT -> FREE at Bedok, standard S$2.40 at Bugis (no free_parking, off-peak Sunday)
+  const sunMorning = Date.parse("2026-12-06T10:00:00+08:00");
+  assert.equal(estimateHdbFee(bedok, sunMorning, 120).isFreeEntireStay, true);
+  assert.equal(estimateHdbFee(bedok, sunMorning, 120).formatted, "FREE");
+  assert.equal(estimateHdbFee(bugis, sunMorning, 120).totalSgd, 2.4);
+
+  // Christmas Day 2026 (Fri, MOM PH) -> FREE at Bedok
+  const xmas = Date.parse("2026-12-25T11:00:00+08:00");
+  assert.equal(estimateHdbFee(bedok, xmas, 120).isFreeEntireStay, true);
+
+  // Overnight cap (22:30-07:00 SGT = S$5.00 max when night_parking === YES)
+  const night = estimateOvernightHdbFee(bedok, tueMorning);
+  assert.equal(night.allowed, true);
+  assert.equal(night.estimate.totalSgd, 5.0);
+  const noNight = estimateOvernightHdbFee(carpark("D1", { night_parking: "NO" }), tueMorning);
+  assert.equal(noNight.allowed, false);
+  assert.equal(noNight.estimate.formatted, "Not allowed");
+});
+
+test("maps P10-P90 bands to plain-English confidence verdicts and ranks Cheapest accurately", () => {
+  const safeCp = carpark("SAFE", {
+    total_lots: 200, lots_available: 90, occupancy_rate: 0.55,
+    forecast: {
+      predicted_occupancy_rate: 0.58, estimated_available_lots: 84,
+      confidence_band: { occupancy_p10: 0.50, occupancy_p90: 0.68, available_lots_low: 64, available_lots_high: 100, interval_width_pp: 18 },
+    },
+  });
+  const riskCp = carpark("RISK", {
+    total_lots: 100, lots_available: 14, occupancy_rate: 0.86,
+    forecast: {
+      predicted_occupancy_rate: 0.87, estimated_available_lots: 13,
+      confidence_band: { occupancy_p10: 0.80, occupancy_p90: 0.94, available_lots_low: 6, available_lots_high: 20, interval_width_pp: 14 },
+    },
+  });
+  const fullCp = carpark("FULL", {
+    total_lots: 100, lots_available: 3, occupancy_rate: 0.97,
+    forecast: { predicted_occupancy_rate: 0.98, estimated_available_lots: 2 },
+  });
+  const stuckCp = carpark("STUCK", { data_quality_flag: "constant_full" });
+
+  assert.equal(parking.parkingConfidenceVerdict(safeCp, 1, "forecast").level, "safe");
+  assert.equal(parking.parkingConfidenceVerdict(riskCp, 1, "forecast").level, "risk");
+  assert.equal(parking.parkingConfidenceVerdict(fullCp, 1, "forecast").level, "full");
+  assert.equal(parking.parkingConfidenceVerdict(stuckCp, 1, "forecast").level, "caution");
+
+  // Cheapest preset puts FREE Sun/PH carpark ahead of paid carpark at same location on Sunday
+  const sunNoon = Date.parse("2026-12-06T12:00:00+08:00");
+  const paid = carpark("PAID", { free_parking: "NO", lots_available: 60, occupancy_rate: 0.4 });
+  const free = carpark("FREE", { free_parking: "SUN & PH FR 7AM-10.30PM", lots_available: 55, occupancy_rate: 0.45 });
+  const ranked = parking.rankCarparks([paid, free], {
+    anchor: building, mode: "now", radiusM: 1500, weights: parking.WEIGHT_PRESETS.cheapest,
+    prioritizeCheapest: true, arrivalMs: sunNoon,
+  });
+  assert.equal(ranked[0].carpark.carpark_number, "FREE");
+});

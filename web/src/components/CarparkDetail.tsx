@@ -13,6 +13,9 @@ import {
   LocateFixed,
   Car,
   Lightbulb,
+  ShieldCheck,
+  Coins,
+  ArrowRight,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -48,11 +51,13 @@ import {
   formatSgtShort,
   googleMapsDirectionsUrl,
   horizonForecast,
+  parkingConfidenceVerdict,
   recommendedHorizonForEta,
   tierColor,
   tierLabel,
   type DestinationAnchor,
 } from "../utils/parking";
+import { estimateHdbFee, estimateOvernightHdbFee } from "../utils/fees";
 
 interface Props {
   carpark: CarparkItem;
@@ -96,6 +101,7 @@ export function CarparkDetail({
   const [etaLoading, setEtaLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [tagMenuOpen, setTagMenuOpen] = useState(false);
+  const [feeStay, setFeeStay] = useState<"1h" | "2h" | "3h" | "overnight">("2h");
 
   // Merge full detail payload (includes TreeSHAP explanation & data_quality_detail) with list item
   const activeCp = detailData && detailData.carpark_number === carpark.carpark_number ? detailData : carpark;
@@ -174,11 +180,22 @@ export function CarparkDetail({
   const etaHorizon = routeInfo ? recommendedHorizonForEta(routeInfo.durationMin) : 1;
   const etaLots = forecastAvailableLots(activeCp, etaHorizon);
   const etaBand = forecastConfidenceBand(activeCp, etaHorizon);
+  const verdict = parkingConfidenceVerdict(activeCp, horizon, "forecast");
+  const smartBackup = alts?.alternatives?.[0] ?? null;
+  const smartBackupLots = smartBackup
+    ? forecastAvailableLots(smartBackup, horizon) ?? smartBackup.lots_available
+    : null;
+  const nowMs = Date.now();
+  const feeDisplay =
+    feeStay === "overnight"
+      ? estimateOvernightHdbFee(activeCp, nowMs).estimate
+      : estimateHdbFee(activeCp, nowMs, feeStay === "1h" ? 60 : feeStay === "3h" ? 180 : 120);
 
-  // Build ComposedChart series: Observed % free + Multi-horizon (+1h/+2h/+3h) forecast + P10-P90 range
+  // Build ComposedChart series: Observed % free + Past 1h-earlier prediction + Multi-horizon (+1h..+3h) + P10-P90
   const chartData: Array<{
     label: string;
     observedFreePct: number | null;
+    predictedPastFreePct: number | null;
     forecastFreePct: number | null;
     bandRange: [number, number] | null;
   }> = [
@@ -186,10 +203,16 @@ export function CarparkDetail({
       label: p.hour_slot_sgt.slice(11, 16),
       observedFreePct:
         p.occupancy_rate !== null ? Number(((1 - p.occupancy_rate) * 100).toFixed(1)) : null,
+      predictedPastFreePct:
+        p.predicted_occupancy_rate !== null && p.predicted_occupancy_rate !== undefined
+          ? Number(((1 - p.predicted_occupancy_rate) * 100).toFixed(1))
+          : null,
       forecastFreePct: null as number | null,
       bandRange: null as [number, number] | null,
     })) ?? []),
   ];
+  const hasPastPredictions = chartData.some((d) => d.predictedPastFreePct !== null);
+  const forecastAcc = history?.forecast_accuracy ?? null;
 
   const availableHorizons: ForecastHorizon[] = ([1, 2, 3] as ForecastHorizon[]).filter(
     (h) => horizonForecast(activeCp, h) !== null
@@ -214,6 +237,7 @@ export function CarparkDetail({
       chartData.push({
         label: slotLabel,
         observedFreePct: null,
+        predictedPastFreePct: null,
         forecastFreePct: freePct,
         bandRange: [Math.min(bandLowPct, bandHighPct), Math.max(bandLowPct, bandHighPct)],
       });
@@ -370,6 +394,98 @@ export function CarparkDetail({
           </div>
         </div>
       )}
+
+      {/* Confidence Verdict + 1-Tap Smart Backup */}
+      {!isStuck && (
+        <div className={`verdict-banner verdict-${verdict.level}`} role="status">
+          <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+            {verdict.level === "safe" ? (
+              <ShieldCheck size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+            ) : (
+              <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+            )}
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontWeight: 700, fontSize: 12.5 }}>
+                {verdict.label}
+                <span style={{ fontWeight: 400, color: "var(--text-muted)", marginLeft: 6, fontSize: 11.5 }}>
+                  (+{horizon}h verdict)
+                </span>
+              </div>
+              <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2 }}>
+                {verdict.detail}
+              </div>
+            </div>
+          </div>
+          {(verdict.level === "risk" || verdict.level === "full") && smartBackup && (
+            <button
+              type="button"
+              className="smart-backup-btn num"
+              onClick={() => onSelectCarpark(smartBackup.carpark_number)}
+            >
+              <span>
+                Smart Backup: <strong>{smartBackup.carpark_number}</strong> ·{" "}
+                {Math.round(smartBackup.distance_m ?? 0)}m · {smartBackupLots ?? "—"} lots
+              </span>
+              <ArrowRight size={13} />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Official HDB Parking Fee Estimator */}
+      <div className="detail-section">
+        <div className="detail-section-title">
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <Coins size={13} color="#BEF264" /> HDB Fee Estimator
+          </span>
+          {feeDisplay.isFreeEntireStay && (
+            <span className="pill pill-high">FREE NOW (Sun/PH)</span>
+          )}
+        </div>
+        <div className="fee-duration-row" role="group" aria-label="Parking stay duration">
+          {(
+            [
+              ["1h", "1h"],
+              ["2h", "2h"],
+              ["3h", "3h"],
+              ["overnight", "Overnight"],
+            ] as const
+          ).map(([val, label]) => (
+            <button
+              key={val}
+              type="button"
+              className={`btn-secondary ${feeStay === val ? "active-lime" : ""}`}
+              style={{ padding: "4px 9px", fontSize: 11.5 }}
+              onClick={() => setFeeStay(val)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="fee-card-top num">
+          <div
+            style={{
+              fontSize: 22,
+              fontWeight: 800,
+              color: feeDisplay.isFreeEntireStay
+                ? "var(--avail-high)"
+                : feeDisplay.formatted === "Not allowed"
+                ? "var(--avail-low)"
+                : "var(--text)",
+            }}
+          >
+            {feeDisplay.formatted}
+          </div>
+          <div style={{ fontSize: 11.5, color: "var(--text-muted)", textAlign: "right" }}>
+            <div>{feeDisplay.rateHint}</div>
+            {feeDisplay.freeRuleLabel && !feeDisplay.isFreeEntireStay && (
+              <div style={{ fontSize: 10.5, color: "var(--text-subtle)", marginTop: 1 }}>
+                {feeDisplay.freeRuleLabel}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
 
       {/* Multi-Horizon Forecast (+1h / +2h / +3h) with P10-P90 Confidence Bands */}
       <div className="detail-section">
@@ -561,10 +677,10 @@ export function CarparkDetail({
         </div>
       )}
 
-      {/* Availability Trend + Multi-Horizon Confidence Band Chart */}
+      {/* Availability Trend + Multi-Horizon Confidence Band + Past Predicted-vs-Actual Chart */}
       <div className="detail-section">
         <div className="detail-section-title">
-          <span>Availability Trend &amp; 80% Band (% Free)</span>
+          <span>Trend &amp; Live ML Accuracy (% Free)</span>
           <div style={{ display: "flex", gap: 4 }}>
             {([12, 24, 48] as const).map((h) => (
               <button
@@ -584,6 +700,32 @@ export function CarparkDetail({
             ))}
           </div>
         </div>
+
+        {forecastAcc && forecastAcc.paired_hours > 0 && forecastAcc.mae_lots !== null && (
+          <div
+            className="num"
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              fontSize: 11,
+              color: "var(--text-muted)",
+              background: "var(--surface)",
+              border: "1px solid var(--border)",
+              borderRadius: "var(--radius-sm)",
+              padding: "5px 9px",
+              marginBottom: 8,
+            }}
+          >
+            <span>
+              Live {historyHours}h accuracy ({forecastAcc.paired_hours}h paired)
+            </span>
+            <strong style={{ color: "var(--avail-high)" }}>
+              &plusmn;{forecastAcc.mae_lots} lots MAE
+              {forecastAcc.mae_pp !== null ? ` (${forecastAcc.mae_pp} pp)` : ""}
+            </strong>
+          </div>
+        )}
 
         {loading ? (
           <div style={{ height: 160, display: "grid", placeItems: "center", color: "var(--text-muted)" }}>
@@ -609,7 +751,13 @@ export function CarparkDetail({
                         return [`${v[0]}% – ${v[1]}% free`, "80% Band (P10–P90)"];
                       }
                       if (v !== null && v !== undefined) {
-                        return [`${v}% free`, name === "observedFreePct" ? "Observed" : "ML Forecast"];
+                        const label =
+                          name === "observedFreePct"
+                            ? "Observed"
+                            : name === "predictedPastFreePct"
+                            ? "Predicted 1h earlier"
+                            : "ML Forecast";
+                        return [`${v}% free`, label];
                       }
                       return ["Missing gap", name];
                     }}
@@ -621,6 +769,18 @@ export function CarparkDetail({
                     fill="rgba(167, 139, 250, 0.22)"
                     isAnimationActive={false}
                   />
+                  {hasPastPredictions && (
+                    <Line
+                      type="monotone"
+                      dataKey="predictedPastFreePct"
+                      stroke="#FBBF24"
+                      strokeWidth={1.6}
+                      strokeDasharray="3 3"
+                      dot={false}
+                      connectNulls={false}
+                      isAnimationActive={false}
+                    />
+                  )}
                   <Line
                     type="monotone"
                     dataKey="observedFreePct"
@@ -654,6 +814,12 @@ export function CarparkDetail({
               <span>
                 <span className="pa-dot" style={{ background: "#38BDF8", marginRight: 4 }} />
                 Observed &nbsp;
+                {hasPastPredictions && (
+                  <>
+                    <span className="pa-dot" style={{ background: "#FBBF24", marginRight: 4 }} />
+                    Predicted 1h ago &nbsp;
+                  </>
+                )}
                 <span className="pa-dot" style={{ background: "#A78BFA", marginRight: 4 }} />
                 +1h..+3h &amp; P10–P90
               </span>

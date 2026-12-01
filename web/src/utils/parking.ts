@@ -4,6 +4,7 @@ import type {
   ForecastHorizon,
   HorizonForecast,
 } from "../api";
+import { estimateHdbFee } from "./fees";
 
 export interface DestinationAnchor {
   label: string;
@@ -18,12 +19,13 @@ export interface RecommendationWeights {
   availableLots: number;    // default 25
 }
 
-export type WeightPreset = "balanced" | "nearest" | "most_available";
+export type WeightPreset = "balanced" | "nearest" | "most_available" | "cheapest";
 
 export const WEIGHT_PRESETS: Record<WeightPreset, RecommendationWeights> = {
   balanced: { availabilityRate: 40, distance: 35, availableLots: 25 },
   nearest: { availabilityRate: 20, distance: 65, availableLots: 15 },
   most_available: { availabilityRate: 50, distance: 15, availableLots: 35 },
+  cheapest: { availabilityRate: 35, distance: 40, availableLots: 25 },
 };
 
 export const POPULAR_AREAS: DestinationAnchor[] = [
@@ -196,6 +198,88 @@ export function tierLabel(tier: AvailabilityTier): string {
   }
 }
 
+export type ConfidenceLevel = "safe" | "moderate" | "risk" | "full" | "caution";
+
+export interface ConfidenceVerdict {
+  level: ConfidenceLevel;
+  label: string;
+  detail: string;
+}
+
+/**
+ * Convert raw P10-P90 quantile confidence bands and lot counts into a clear, actionable driver verdict.
+ */
+export function parkingConfidenceVerdict(
+  cp: CarparkItem,
+  horizon: ForecastHorizon = 1,
+  mode: "now" | "forecast" = "forecast"
+): ConfidenceVerdict {
+  if (isStuckSensor(cp)) {
+    return {
+      level: "caution",
+      label: "Stuck sensor",
+      detail: "No sensor movement in 48h+ — check a nearby backup before driving.",
+    };
+  }
+
+  const band = mode === "forecast" ? forecastConfidenceBand(cp, horizon) : null;
+  const predLots = mode === "forecast" ? forecastAvailableLots(cp, horizon) : null;
+  const predRate = mode === "forecast" ? forecastAvailabilityRate(cp, horizon) : null;
+
+  const effLots = predLots ?? cp.lots_available;
+  const effRate = predRate ?? currentAvailabilityRate(cp);
+
+  if (effLots === null || effRate === null) {
+    return {
+      level: "caution",
+      label: "No live signal",
+      detail: "Live lot telemetry is temporarily unavailable.",
+    };
+  }
+
+  const worstLots = band ? band.available_lots_low : effLots;
+  const worstFreeRate = band ? Math.max(0, 1 - band.occupancy_p90) : effRate;
+  const tag = mode === "forecast" && predLots !== null ? `in +${horizon}h` : "now";
+
+  if (effLots <= 5 || effRate < 0.05) {
+    return {
+      level: "full",
+      label: "Likely Full",
+      detail: `Only ~${effLots} free lots expected ${tag}${
+        band ? ` (worst case ${worstLots})` : ""
+      }. Pick a backup.`,
+    };
+  }
+
+  if (worstLots >= 20 && worstFreeRate >= 0.15) {
+    return {
+      level: "safe",
+      label: "Safe Bet",
+      detail: band
+        ? `Even at P90 peak demand, at least ${worstLots} lots should remain free ${tag}.`
+        : `${effLots} lots free (${Math.round(effRate * 100)}%) ${tag}.`,
+    };
+  }
+
+  if (worstLots < 8 || worstFreeRate < 0.08 || effRate < 0.15) {
+    return {
+      level: "risk",
+      label: "Filling Risk",
+      detail: band
+        ? `Tight buffer: could dip to ${worstLots} free lots ${tag} (80% range ${band.available_lots_low}–${band.available_lots_high}).`
+        : `Low buffer (~${effLots} lots free ${tag}) — consider a nearby backup.`,
+    };
+  }
+
+  return {
+    level: "moderate",
+    label: "Moderate",
+    detail: band
+      ? `Expected ${effLots} lots free ${tag} (80% range ${band.available_lots_low}–${band.available_lots_high}).`
+      : `${effLots} lots free (${Math.round(effRate * 100)}%) ${tag}.`,
+  };
+}
+
 export interface ScoredCarpark {
   carpark: CarparkItem;
   distanceM: number | null;
@@ -212,10 +296,13 @@ export function rankCarparks(
     horizon?: ForecastHorizon;
     radiusM: number;
     weights: RecommendationWeights;
+    prioritizeCheapest?: boolean;
+    arrivalMs?: number;
   }
 ): ScoredCarpark[] {
-  const { anchor, mode, radiusM, weights } = options;
+  const { anchor, mode, radiusM, weights, prioritizeCheapest = false } = options;
   const horizon: ForecastHorizon = options.horizon ?? 1;
+  const evalArrivalMs = options.arrivalMs ?? Date.now() + (mode === "forecast" ? horizon * 3600_000 : 0);
   const wSum = Math.max(1, weights.availabilityRate + weights.distance + weights.availableLots);
   const wRate = weights.availabilityRate / wSum;
   const wDist = weights.distance / wSum;
@@ -244,6 +331,20 @@ export function rankCarparks(
     const lotsScore = Math.min(1, effLots / 120);
     const distScore = distM !== null ? Math.max(0, 1 - distM / radiusM) : 0.5;
 
+    // Optional fee preference when the "Cheapest" ranking preset is active
+    let feeBonus = 0;
+    let feeEstimate = null;
+    if (prioritizeCheapest) {
+      feeEstimate = estimateHdbFee(cp, evalArrivalMs, 120);
+      if (feeEstimate.isFreeEntireStay) {
+        feeBonus = 0.30;
+      } else if (feeEstimate.totalSgd <= 2.4) {
+        feeBonus = 0.10;
+      } else {
+        feeBonus = -0.10;
+      }
+    }
+
     // Slight penalty when forecast mode is requested without coverage, or when sensor is stuck
     const coverageBonus = mode === "forecast" && !hasForecast ? -0.08 : 0;
     const sensorPenalty = cp.data_quality_flag === "constant_full" ? -0.35 : 0;
@@ -251,7 +352,7 @@ export function rankCarparks(
       0,
       Math.min(
         100,
-        (rateScore * wRate + distScore * wDist + lotsScore * wLots + coverageBonus + sensorPenalty) * 100
+        (rateScore * wRate + distScore * wDist + lotsScore * wLots + feeBonus + coverageBonus + sensorPenalty) * 100
       )
     );
 
@@ -259,6 +360,10 @@ export function rankCarparks(
     let reason = "Balanced availability and access";
     if (cp.data_quality_flag === "constant_full") {
       reason = "Sensor stuck at 0 lots (>=48h) — verify on site";
+    } else if (feeEstimate?.isFreeEntireStay) {
+      reason = `Free parking window (${feeEstimate.freeRuleLabel ?? "Sun/PH"})`;
+    } else if (feeEstimate && !feeEstimate.isCentralArea) {
+      reason = `Standard HDB rate (~${feeEstimate.formatted} for 2h)`;
     } else if (mode === "forecast" && !hasForecast) {
       reason = "Forecast unavailable — ranked by latest observation";
     } else if (delta !== null && delta >= 10) {

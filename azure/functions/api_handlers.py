@@ -8,6 +8,7 @@ from __future__ import annotations
 import gzip
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -40,17 +41,21 @@ from inference_engine import (
 CATALOG_BLOB = "metadata/carparks_catalog.json"
 CURRENT_POINTER_BLOB = "current_availability/latest.json"
 GOLD_ANALYTICS_SUMMARY_BLOB = "analytics/gold_analytics_summary.json"
+FORECAST_SLOTS_PREFIX = "forecasts/slots/slot="
 WEATHER_STALE_SECONDS = 900.0
 
 _MEM_CACHE: dict[str, tuple[float, Any]] = {}
 _RESP_CACHE: dict[str, tuple[float, Any]] = {}
+_FORECAST_SLOT_CACHE: dict[str, dict[str, tuple[float, int]]] = {}
 _MAX_RESP_CACHE_ENTRIES = 32
+_MAX_FORECAST_SLOT_CACHE = 72
 
 
 def clear_caches() -> None:
     """Clear in-memory blob and response caches (used by ops endpoints and unit tests)."""
     _MEM_CACHE.clear()
     _RESP_CACHE.clear()
+    _FORECAST_SLOT_CACHE.clear()
 
 
 def _cached_response(cache_key: str, ttl_seconds: float, builder) -> Any:
@@ -439,6 +444,79 @@ def handle_carpark_detail(serving: ContainerClient, carpark_id: str) -> tuple[in
     return 200, item
 
 
+def _list_forecast_slot_tags(serving: ContainerClient) -> set[str]:
+    """List archived hourly forecast slot tags (cached 5 min) to avoid 404 probes."""
+    if not hasattr(serving, "list_blobs"):
+        return set()
+    cache_key = f"{serving.container_name}:__forecast_slot_tags__"
+    now = time.monotonic()
+    hit = _MEM_CACHE.get(cache_key)
+    if hit is not None and (now - hit[0]) < 300.0:
+        return hit[1]
+    tags: set[str] = set()
+    try:
+        for blob in serving.list_blobs(name_starts_with=FORECAST_SLOTS_PREFIX):
+            name = getattr(blob, "name", "")
+            if name.startswith(FORECAST_SLOTS_PREFIX) and name.endswith(".json"):
+                tag = name[len(FORECAST_SLOTS_PREFIX) : -len(".json")]
+                if len(tag) == 11:
+                    tags.add(tag)
+    except Exception:
+        return set()
+    _MEM_CACHE[cache_key] = (now, tags)
+    return tags
+
+
+def _download_compact_forecast_slot(
+    serving: ContainerClient, slot_tag: str
+) -> dict[str, tuple[float, int]] | None:
+    """Download one archived hourly forecast snapshot and shrink it to {cp: (pred_occ, est_avail)}."""
+    blob_name = f"{FORECAST_SLOTS_PREFIX}{slot_tag}.json"
+    try:
+        raw = serving.get_blob_client(blob_name).download_blob().readall()
+        doc = json.loads(raw)
+    except (ResourceNotFoundError, ValueError, OSError):
+        return None
+    preds = doc.get("predictions") if isinstance(doc, dict) else None
+    if not isinstance(preds, dict):
+        return None
+    compact: dict[str, tuple[float, int]] = {}
+    for cp_id, pred in preds.items():
+        if not isinstance(pred, dict):
+            continue
+        p_occ = pred.get("predicted_occupancy_rate")
+        p_avail = pred.get("estimated_available_lots")
+        if p_occ is not None and p_avail is not None:
+            compact[cp_id] = (round(float(p_occ), 4), int(p_avail))
+    return compact
+
+
+def _prefetch_forecast_slots(serving: ContainerClient, slot_tags: list[str]) -> None:
+    """Populate bounded _FORECAST_SLOT_CACHE for missing immutable hourly forecast snapshots."""
+    missing = [
+        tag for tag in slot_tags if f"{serving.container_name}:{tag}" not in _FORECAST_SLOT_CACHE
+    ]
+    if not missing:
+        return
+
+    loaded: list[tuple[str, dict[str, tuple[float, int]] | None]]
+    if len(missing) == 1:
+        loaded = [(missing[0], _download_compact_forecast_slot(serving, missing[0]))]
+    else:
+        with ThreadPoolExecutor(max_workers=min(6, len(missing))) as pool:
+            results = list(pool.map(lambda t: _download_compact_forecast_slot(serving, t), missing))
+        loaded = list(zip(missing, results))
+
+    for tag, compact in loaded:
+        if compact is None:
+            continue
+        cache_key = f"{serving.container_name}:{tag}"
+        if len(_FORECAST_SLOT_CACHE) >= _MAX_FORECAST_SLOT_CACHE and cache_key not in _FORECAST_SLOT_CACHE:
+            oldest_key = next(iter(_FORECAST_SLOT_CACHE))
+            _FORECAST_SLOT_CACHE.pop(oldest_key, None)
+        _FORECAST_SLOT_CACHE[cache_key] = compact
+
+
 def handle_carpark_history(serving: ContainerClient, carpark_id: str, hours: int = 48) -> tuple[int, dict[str, Any]]:
     cp_id = carpark_id.strip().upper()
     hours = max(1, min(168, hours))
@@ -451,22 +529,54 @@ def handle_carpark_history(serving: ContainerClient, carpark_id: str, hours: int
         return 404, {"error": "history_empty"}
 
     latest_dt = slot_floor_sgt(datetime.fromisoformat(latest_str))
-    series: list[dict[str, Any]] = []
-    observed_points = 0
+    available_slot_tags = _list_forecast_slot_tags(serving)
+
+    # Bound retrospective forecast joins to the most recent 48h to stay fast and low-memory
+    slot_schedule: list[tuple[datetime, str, str | None]] = []
+    tags_to_load: list[str] = []
     for offset in range(hours - 1, -1, -1):
         slot_dt = latest_dt - timedelta(hours=offset)
         key = slot_dt.isoformat(timespec="seconds")
+        issue_tag: str | None = None
+        if offset < 48 and available_slot_tags:
+            cand = (slot_dt - timedelta(hours=1)).strftime("%Y%m%dT%H")
+            if cand in available_slot_tags:
+                issue_tag = cand
+                tags_to_load.append(cand)
+        slot_schedule.append((slot_dt, key, issue_tag))
+
+    if tags_to_load:
+        _prefetch_forecast_slots(serving, tags_to_load)
+
+    series: list[dict[str, Any]] = []
+    observed_points = 0
+    abs_lot_errs: list[float] = []
+    abs_pp_errs: list[float] = []
+
+    for _, key, issue_tag in slot_schedule:
+        pred_occ: float | None = None
+        pred_avail: int | None = None
+        if issue_tag is not None:
+            compact_slot = _FORECAST_SLOT_CACHE.get(f"{serving.container_name}:{issue_tag}")
+            if compact_slot is not None and cp_id in compact_slot:
+                pred_occ, pred_avail = compact_slot[cp_id]
+
         entry = slots.get(key, {}).get(cp_id)
         if entry:
             total, avail = int(entry[0]), int(entry[1])
             occ = round(1.0 - (avail / total), 6) if total > 0 else None
             observed_points += 1
+            if occ is not None and pred_occ is not None and pred_avail is not None:
+                abs_lot_errs.append(abs(pred_avail - avail))
+                abs_pp_errs.append(abs(pred_occ - occ) * 100.0)
             series.append({
                 "hour_slot_sgt": key,
                 "total_lots": total,
                 "lots_available": avail,
                 "occupancy_rate": occ,
                 "missing": False,
+                "predicted_occupancy_rate": pred_occ,
+                "predicted_available_lots": pred_avail,
             })
         else:
             series.append({
@@ -475,17 +585,25 @@ def handle_carpark_history(serving: ContainerClient, carpark_id: str, hours: int
                 "lots_available": None,
                 "occupancy_rate": None,
                 "missing": True,
+                "predicted_occupancy_rate": pred_occ,
+                "predicted_available_lots": pred_avail,
             })
 
     if observed_points == 0:
         return 404, {"error": "carpark_history_not_found", "carpark_number": cp_id}
 
+    paired_hours = len(abs_lot_errs)
     return 200, {
         "carpark_number": cp_id,
         "hours_requested": hours,
         "observed_hours": observed_points,
         "missing_hours": hours - observed_points,
         "latest_slot_sgt": latest_str,
+        "forecast_accuracy": {
+            "paired_hours": paired_hours,
+            "mae_lots": round(sum(abs_lot_errs) / paired_hours, 1) if paired_hours else None,
+            "mae_pp": round(sum(abs_pp_errs) / paired_hours, 2) if paired_hours else None,
+        },
         "series": series,
     }
 

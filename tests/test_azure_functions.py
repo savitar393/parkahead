@@ -36,6 +36,7 @@ from api_handlers import (  # noqa: E402
     clear_caches,
     handle_alternatives,
     handle_carpark_detail,
+    handle_carpark_history,
     handle_list_carparks,
     handle_summary,
 )
@@ -74,6 +75,11 @@ class _FakeBlobClient:
         return _FakeBlobDownload(self._store[self._name])
 
 
+class _FakeBlobItem:
+    def __init__(self, name: str):
+        self.name = name
+
+
 class _FakeContainerClient:
     def __init__(self, container_name: str, blobs: dict[str, bytes]):
         self.container_name = container_name
@@ -83,6 +89,9 @@ class _FakeContainerClient:
     def get_blob_client(self, blob_name: str) -> _FakeBlobClient:
         self.downloads += 1
         return _FakeBlobClient(self._blobs, blob_name)
+
+    def list_blobs(self, name_starts_with: str = "") -> list[_FakeBlobItem]:
+        return [_FakeBlobItem(k) for k in self._blobs if k.startswith(name_starts_with)]
 
 
 def test_svy21_known_landmarks_and_bounds():
@@ -674,3 +683,53 @@ def test_compact_day_records_deduplicates_latest_per_hour():
     assert df.iloc[0]["lots_available"] == 25  # Latest within 01:xx UTC kept
     assert df.iloc[0]["occupancy_rate"] == _approx(0.75, abs=1e-5)
     assert df.iloc[1]["lots_available"] == 60
+
+
+def test_carpark_history_joins_archived_predictions_and_computes_accuracy():
+    clear_caches()
+    t0 = datetime(2026, 12, 1, 8, 0, tzinfo=SGT)
+    t1 = datetime(2026, 12, 1, 9, 0, tzinfo=SGT)
+    t2 = datetime(2026, 12, 1, 10, 0, tzinfo=SGT)
+
+    slots = {
+        t0.isoformat(timespec="seconds"): {"CSM": [200, 100, ""]},  # occ 0.50
+        t1.isoformat(timespec="seconds"): {"CSM": [200, 80, ""]},   # occ 0.60
+        t2.isoformat(timespec="seconds"): {"CSM": [200, 60, ""]},   # occ 0.70
+    }
+    # Slot issued at 08:00 predicts 09:00 (pred_avail=84 -> err 4 lots, occ=0.58 -> err 2.0 pp)
+    # Slot issued at 09:00 predicts 10:00 (pred_avail=54 -> err 6 lots, occ=0.73 -> err 3.0 pp)
+    blobs = {
+        HISTORY_BLOB: gzip.compress(json.dumps({
+            "latest_slot_sgt": t2.isoformat(timespec="seconds"),
+            "slots": slots,
+        }).encode()),
+        "forecasts/slots/slot=20261201T08.json": json.dumps({
+            "predictions": {
+                "CSM": {"predicted_occupancy_rate": 0.58, "estimated_available_lots": 84},
+            }
+        }).encode(),
+        "forecasts/slots/slot=20261201T09.json": json.dumps({
+            "predictions": {
+                "CSM": {"predicted_occupancy_rate": 0.73, "estimated_available_lots": 54},
+            }
+        }).encode(),
+    }
+    serving = _FakeContainerClient("serving_hist_acc", blobs)
+
+    code, res = handle_carpark_history(serving, "csm", hours=3)
+    assert code == 200
+    assert res["observed_hours"] == 3
+    assert res["series"][0]["predicted_available_lots"] is None  # 07:00 slot not archived
+    assert res["series"][1]["predicted_available_lots"] == 84
+    assert res["series"][1]["predicted_occupancy_rate"] == _approx(0.58, abs=1e-4)
+    assert res["series"][2]["predicted_available_lots"] == 54
+    assert res["forecast_accuracy"]["paired_hours"] == 2
+    assert res["forecast_accuracy"]["mae_lots"] == _approx(5.0, abs=1e-4)
+    assert res["forecast_accuracy"]["mae_pp"] == _approx(2.5, abs=1e-4)
+
+    # Repeat call hits in-memory forecast slot cache without re-downloading slot JSONs
+    downloads_after_first = serving.downloads
+    code2, res2 = handle_carpark_history(serving, "CSM", hours=3)
+    assert code2 == 200
+    assert res2["forecast_accuracy"]["paired_hours"] == 2
+    assert serving.downloads == downloads_after_first

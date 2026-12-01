@@ -1111,12 +1111,79 @@ a:focus-visible {
 .visit-plan { border-top: 1px solid var(--border); padding-top: 16px; }
 .visit-plan h2 { font-size: 1.12rem; }
 .visit-plan p { margin: 5px 0 10px; color: var(--text-muted); }
+.visit-plan small { display: block; margin-top: 12px; color: var(--text-subtle); }
+.visit-plan small a { color: var(--text-muted); text-underline-offset: 2px; }
+.visit-plan small a:hover { color: var(--text); }
 .visit-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; }
 .visit-option { padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); }
 .visit-option h3 { color: var(--accent); font-size: .9rem; margin: 0 0 8px; }
 .visit-option p { margin: 5px 0; font-size: .88rem; }
+.visit-meta-pills { display: flex; flex-wrap: wrap; gap: 6px; margin: 7px 0 6px; }
 .visit-directions { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 10px; }
 .visit-directions a { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; color: var(--text); text-underline-offset: 3px; }
+
+/* Release A: Confidence Verdict + HDB Fee Estimator */
+.verdict-banner {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.verdict-safe {
+  border-color: rgba(74, 222, 128, 0.35);
+  background: rgba(74, 222, 128, 0.06);
+  color: var(--avail-high);
+}
+.verdict-moderate {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.verdict-risk {
+  border-color: rgba(251, 191, 36, 0.4);
+  background: rgba(251, 191, 36, 0.07);
+  color: var(--avail-mod);
+}
+.verdict-full {
+  border-color: rgba(251, 113, 133, 0.45);
+  background: rgba(251, 113, 133, 0.08);
+  color: var(--avail-low);
+}
+.verdict-caution {
+  border-color: rgba(251, 191, 36, 0.35);
+  color: var(--avail-mod);
+}
+.smart-backup-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(190, 242, 100, 0.4);
+  background: rgba(190, 242, 100, 0.1);
+  color: var(--accent);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.smart-backup-btn:hover {
+  background: rgba(190, 242, 100, 0.18);
+}
+.fee-duration-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.fee-card-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
 
 .event-entry, .event-back, .event-summary span {
   display: inline-flex;

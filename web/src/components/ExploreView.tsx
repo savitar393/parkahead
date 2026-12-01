@@ -9,6 +9,7 @@ import {
   MapPin,
   AlertTriangle,
   Umbrella,
+  Coins,
 } from "lucide-react";
 import type {
   CarparkItem,
@@ -29,6 +30,7 @@ import {
   forecastConfidenceBand,
   formatDistance,
   isShelteredCarpark,
+  parkingConfidenceVerdict,
   rankCarparks,
   tierColor,
   type DestinationAnchor,
@@ -36,6 +38,7 @@ import {
   type SavedPlace,
   type WeightPreset,
 } from "../utils/parking";
+import { estimateHdbFee } from "../utils/fees";
 
 interface Props {
   carparks: CarparkItem[];
@@ -183,6 +186,11 @@ export function ExploreView({
     anchor,
   ]);
 
+  const evalArrivalMs = useMemo(
+    () => Date.now() + (mode === "forecast" ? horizon * 3600_000 : 0),
+    [mode, horizon, sourceTimeUtc]
+  );
+
   const ranked = useMemo(
     () =>
       rankCarparks(filtered, {
@@ -191,8 +199,10 @@ export function ExploreView({
         horizon,
         radiusM,
         weights,
+        prioritizeCheapest: preset === "cheapest",
+        arrivalMs: evalArrivalMs,
       }),
-    [filtered, anchor, mode, horizon, radiusM, weights]
+    [filtered, anchor, mode, horizon, radiusM, weights, preset, evalArrivalMs]
   );
 
   const mapItems = useMemo(() => ranked.map((r) => r.carpark), [ranked]);
@@ -272,6 +282,15 @@ export function ExploreView({
               onClick={() => handlePreset("most_available")}
             >
               Most Available
+            </button>
+            <button
+              type="button"
+              className={`btn-secondary ${preset === "cheapest" ? "active-lime" : ""}`}
+              style={{ padding: "5px 9px", fontSize: 12 }}
+              onClick={() => handlePreset("cheapest")}
+              title="Prioritize FREE Sun/PH windows and standard S$0.60/30m carparks"
+            >
+              <Coins size={12} /> Cheapest
             </button>
             <button
               type="button"
@@ -445,6 +464,8 @@ export function ExploreView({
               const isSaved = savedSet.has(cp.carpark_number);
               const isCompared = compareSet.has(cp.carpark_number);
               const isStuck = cp.data_quality_flag === "constant_full";
+              const verdict = parkingConfidenceVerdict(cp, horizon, mode);
+              const fee2h = estimateHdbFee(cp, evalArrivalMs, 120);
 
               return (
                 <div
@@ -473,6 +494,27 @@ export function ExploreView({
                             <AlertTriangle size={10} /> Stuck sensor
                           </span>
                         )}
+                        {!isStuck && verdict.level === "safe" && (
+                          <span className="pill pill-high" title={verdict.detail}>
+                            {verdict.label}
+                          </span>
+                        )}
+                        {!isStuck && verdict.level === "risk" && (
+                          <span className="pill pill-mod" title={verdict.detail}>
+                            {verdict.label}
+                          </span>
+                        )}
+                        {!isStuck && verdict.level === "full" && (
+                          <span className="pill pill-low" title={verdict.detail}>
+                            {verdict.label}
+                          </span>
+                        )}
+                        <span
+                          className={`pill num ${fee2h.isFreeEntireStay ? "pill-high" : ""}`}
+                          title={fee2h.rateHint}
+                        >
+                          {fee2h.isFreeEntireStay ? "FREE" : `~${fee2h.formatted}/2h`}
+                        </span>
                         {!isStuck && cp.forecast?.in_trained_cohort && (
                           <span className="pill pill-forecast">
                             <Sparkles size={10} /> Cohort
