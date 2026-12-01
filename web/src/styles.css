@@ -405,11 +405,11 @@ a:focus-visible {
   max-height: 90px;
   opacity: 1;
   overflow: hidden;
-  white-space: nowrap;
   transition: max-height 220ms var(--ease-out), opacity 150ms ease;
 }
 
 .pa-rail.collapsed .pa-freshness-extra {
+  white-space: nowrap;
   max-height: 0;
   opacity: 0;
 }
