@@ -226,7 +226,7 @@ a:focus-visible {
 }
 
 .pa-brand-name span {
-  color: var(--accent);
+  color: var(--forecast);
 }
 
 .pa-brand-tagline {

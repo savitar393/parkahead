@@ -1,41 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 156" role="img" aria-label="ParkAhead — Singapore HDB Parking Forecasting">
-  <defs>
-    <linearGradient id="pa-accent-light" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#16A34A"/>
-      <stop offset="100%" stop-color="#65A30D"/>
-    </linearGradient>
-    <linearGradient id="pa-forecast-light" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#6D28D9"/>
-      <stop offset="100%" stop-color="#7C3AED"/>
-    </linearGradient>
-  </defs>
-
-  <!-- Geometric Isometric Parking + Forecast Emblem -->
-  <g transform="translate(22, 18)">
-    <!-- Outer architectural rounded frame -->
-    <rect x="0" y="0" width="112" height="112" rx="26" fill="#0F172A"/>
-    <rect x="5" y="5" width="102" height="102" rx="22" fill="none" stroke="#BEF264" stroke-width="3.5"/>
-
-    <!-- Multi-storey deck bars on bottom-left -->
-    <rect x="20" y="76" width="26" height="6" rx="3" fill="#38BDF8" opacity="0.9"/>
-    <rect x="20" y="86" width="42" height="6" rx="3" fill="#BEF264" opacity="0.9"/>
-
-    <!-- Bold geometric P stem & bowl -->
-    <path d="M30 24 H63 C77 24 86 33 86 46 C86 59 77 68 63 68 H44 V72 H30 V24 Z M44 37 V55 H61 C67 55 71 51.5 71 46 C71 40.5 67 37 61 37 H44 Z" fill="#BEF264"/>
-
-    <!-- Forward predictive signal chevron (+1h/+2h/+3h) -->
-    <path d="M68 78 L80 86 L68 94" fill="none" stroke="#A78BFA" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M81 78 L93 86 L81 94" fill="none" stroke="#A78BFA" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" opacity="0.65"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 132" role="img" aria-label="ParkAhead">
+  <!-- Geometric Parking + Forecast Emblem -->
+  <g transform="translate(16, 10)">
+    <rect x="0" y="0" width="112" height="112" rx="26" fill="#0B1120"/>
+    <rect x="5" y="5" width="102" height="102" rx="22" fill="none" stroke="#BEF264" stroke-width="4"/>
+    <rect x="20" y="76" width="26" height="6" rx="3" fill="#38BDF8"/>
+    <rect x="20" y="86" width="42" height="6" rx="3" fill="#BEF264"/>
+    <path d="M30 24 H63 C77 24 86 33 86 46 C86 59 77 68 63 68 H44 V72 H30 V24 Z M44 37 V55 H61 C67 55 71 51.5 71 46 C71 40.5 67 37 61 37 H44 Z" fill="#BEF264" fill-rule="evenodd"/>
+    <path d="M68 78 L80 86 L68 94" fill="none" stroke="#A78BFA" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M81 78 L93 86 L81 94" fill="none" stroke="#A78BFA" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.7"/>
   </g>
 
   <!-- Wordmark -->
-  <g transform="translate(158, 0)">
+  <g transform="translate(152, 0)">
     <text x="0" y="92" font-family="'Plus Jakarta Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="76" font-weight="800" letter-spacing="-2.5">
-      <tspan fill="#0F172A">Park</tspan><tspan fill="url(#pa-forecast-light)">Ahead</tspan>
-    </text>
-    <rect x="2" y="106" width="48" height="4" rx="2" fill="url(#pa-accent-light)"/>
-    <text x="60" y="114" font-family="'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="600" letter-spacing="1.6" fill="#475569">
-      SINGAPORE HDB PARKING FORECAST &amp; LAKEHOUSE
+      <tspan fill="#0F172A">Park</tspan><tspan fill="#7C3AED">Ahead</tspan>
     </text>
   </g>
 </svg>

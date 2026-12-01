@@ -4,33 +4,45 @@ interface Props {
 }
 
 /**
- * Clean flat geometric ParkAhead monogram ("P" + forward arrow "→") with zero effects.
+ * Official ParkAhead geometric emblem:
+ * Dark navy squircle with electric-lime border & bold 'P', deck bars, and violet '>>' ahead chevrons.
  */
 export function BrandLogo({ size = 34, className = "" }: Props) {
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 36 36"
+      viewBox="0 0 112 112"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={className}
       aria-hidden="true"
     >
-      <rect x="1" y="1" width="34" height="34" rx="9" fill="#111C31" stroke="#2D3E59" strokeWidth="1.5" />
+      <rect x="0" y="0" width="112" height="112" rx="26" fill="#0B1120" />
+      <rect x="5" y="5" width="102" height="102" rx="22" fill="none" stroke="#BEF264" strokeWidth="4" />
+      <rect x="20" y="76" width="26" height="6" rx="3" fill="#38BDF8" />
+      <rect x="20" y="86" width="42" height="6" rx="3" fill="#BEF264" />
       <path
-        d="M10.5 26.8V10.2H17.6C20.5 10.2 22.5 12.1 22.5 14.7C22.5 17.3 20.5 19.2 17.6 19.2H10.5"
-        stroke="#BEF264"
-        strokeWidth="3.1"
+        d="M30 24 H63 C77 24 86 33 86 46 C86 59 77 68 63 68 H44 V72 H30 V24 Z M44 37 V55 H61 C67 55 71 51.5 71 46 C71 40.5 67 37 61 37 H44 Z"
+        fill="#BEF264"
+        fillRule="evenodd"
+      />
+      <path
+        d="M68 78 L80 86 L68 94"
+        fill="none"
+        stroke="#A78BFA"
+        strokeWidth="5.5"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
       <path
-        d="M16.5 24.4H26.4M23.2 21.2L26.6 24.4L23.2 27.6"
+        d="M81 78 L93 86 L81 94"
+        fill="none"
         stroke="#A78BFA"
-        strokeWidth="2.5"
+        strokeWidth="5.5"
         strokeLinecap="round"
         strokeLinejoin="round"
+        opacity="0.7"
       />
     </svg>
   );
