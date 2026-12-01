@@ -35,7 +35,13 @@
 
 ## Ringkasan
 
-**ParkAhead** (`parkahead`) adalah platform data lakehouse serverless, sistem MLOps *closed-loop*, dan Progressive Web App (PWA) untuk pemantauan ketersediaan parkir HDB Singapura secara real-time serta prediksi okupansi multi-horizon (`+1h`, `+2h`, `+3h`).
+**ParkAhead** membantu pengemudi yang melakukan kunjungan terjadwal ke blok HDB memilih tempat parkir sebelum berangkat. Di halaman Home, masukkan kode pos enam digit (coba **460218**, Blok 218 di Bedok), pilih kondisi terkini atau waktu kedatangan, lalu tekan **Find parking**. Aplikasi menampilkan pilihan utama dan, jika tersedia, satu cadangan dalam radius 800 m dari blok. Setiap pilihan dilengkapi petunjuk berkendara dan rute jalan kaki ke gedung. Angka jarak pada kartu dihitung secara garis lurus.
+
+Untuk acara komunitas, pilih **Plan parking for an event** di Home. Masukkan kode pos, waktu kedatangan di Singapura, dan jumlah mobil. Undangan bisa disalin atau dibagikan lewat WhatsApp. Tamu langsung bisa membuka rute angkutan umum. Mulai tiga jam sebelum acara, aplikasi mencari prediksi terdekat dalam selisih 30 menit dari jadwal kedatangan dan menampilkan parkir yang diperkirakan cukup untuk rombongan. Dalam 15 menit menjelang acara, aplikasi beralih ke data terkini. Ketersediaan tempat tetap bergantung pada kondisi saat tiba.
+
+Kontribusi yang dituju untuk **SDG 11, target 11.6**, adalah mengurangi jarak berkendara saat mencari parkir dalam perjalanan yang sudah direncanakan. Uji lapangan dengan pengemudi yang melakukan kunjungan rumah dapat mengukur keberhasilan parkir di pilihan pertama, jarak berkendara tambahan, dan waktu sejak memasuki kawasan hingga tiba di blok. Dampak tersebut masih perlu diuji. [Target 11.6 PBB](https://sdgs.un.org/goals/goal11)
+
+Indeks kode pos menggunakan data HDB Existing Building yang diakses pada 1 Desember 2026 dan tersedia berdasarkan Singapore Open Data Licence. Untuk memperbaruinya, unduh GeoJSON lalu jalankan `python scripts/build_hdb_block_index.py <lokasi-geojson>`. [Data gedung HDB](https://data.gov.sg/datasets/d_16b157c52ed637edd6ba1232e026258d/view) · [Lisensi data terbuka Singapura](https://data.gov.sg/open-data-licence)
 
 Sistem ini mengambil data resmi ketersediaan parkir HDB setiap 5 menit, memperkaya fitur temporal dengan metadata fasilitas HDB, hari libur nasional MOM Singapura, dan curah hujan live NEA, menyajikan rentang kepercayaan `P10` hingga `P90` beserta penjelasan faktor TreeSHAP melalui Azure Functions, serta memantau akurasi live dan drift PSI seimbang diurnal secara otomatis.
 

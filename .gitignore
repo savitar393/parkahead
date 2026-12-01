@@ -13,6 +13,7 @@ dist/
 /notebooks/.ipynb_checkpoints/
 references/
 .agents/
+.playwright-mcp/
 node_modules/
 web/.env
 *.tsbuildinfo

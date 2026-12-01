@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { VisitPlan } from "./VisitPlan";
 import {
   Search,
   MapPin,
@@ -14,6 +15,7 @@ import {
   CloudRain,
   Sun,
   Umbrella,
+  CalendarDays,
 } from "lucide-react";
 import type {
   CarparkItem,
@@ -41,6 +43,7 @@ import {
 
 interface Props {
   carparks: CarparkItem[];
+  loading: boolean;
   forecastMeta: ForecastMeta | null;
   sourceTimeUtc: string | null;
   weather: WeatherSnapshot | null;
@@ -63,6 +66,7 @@ interface Props {
 
 export function HomeView({
   carparks,
+  loading,
   forecastMeta,
   sourceTimeUtc,
   weather,
@@ -77,6 +81,7 @@ export function HomeView({
   onNavigateTab,
 }: Props) {
   const [query, setQuery] = useState("");
+  const [visitPostal, setVisitPostal] = useState<string | null>(null);
   const [locError, setLocError] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
 
@@ -119,6 +124,10 @@ export function HomeView({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = query.trim();
+    if (/^\d{6}$/.test(trimmed)) {
+      setVisitPostal(trimmed);
+      return;
+    }
     if (!trimmed) {
       onStartSearch("", null, mode, horizon);
       return;
@@ -176,6 +185,8 @@ export function HomeView({
   };
 
   const supportedHorizons = (forecastMeta?.supported_horizons_hours ?? [1, 2, 3]) as ForecastHorizon[];
+  const arrivalSlot = (h: ForecastHorizon) => addHoursIso(forecastMeta?.input_slot_sgt, h) ??
+    addHoursIso(forecastMeta?.target_slot_sgt, h - 1);
 
   return (
     <div className="pa-page">
@@ -184,13 +195,13 @@ export function HomeView({
         <section className="home-hero">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
             <div>
-              <div className="home-eyebrow">ParkAhead · Predictive Parking Assistant</div>
               <h1 className="home-heading" style={{ marginTop: 6 }}>
-                Where are you going?
+                Where is your next visit?
               </h1>
               <p className="home-sub">
-                Check live HDB availability and anticipate free lots 1 to 3 hours ahead with 80% confidence ranges.
+                Enter the HDB block’s six-digit postal code and choose your arrival time to find visitor parking and a backup.
               </p>
+              <a className="event-entry" href="#event"><CalendarDays size={16} /> Plan parking for an event</a>
             </div>
             {weather && (
               <div className={`weather-chip num ${weather.is_raining ? "raining" : ""}`}>
@@ -241,9 +252,9 @@ export function HomeView({
                 <input
                   type="search"
                   value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search destination, street, or car park code (e.g. Tampines, ACB, CSM)..."
-                  aria-label="Search destination or car park"
+                  onChange={(e) => { setQuery(e.target.value); setVisitPostal(null); }}
+                  placeholder="Postal code, area, street or car park code"
+                  aria-label="Postal code, area, street or car park code"
                 />
               </div>
               <button
@@ -258,6 +269,13 @@ export function HomeView({
                 Find parking <ArrowRight size={16} />
               </button>
             </div>
+
+            {!visitPostal && !query && (
+              <button type="button" className="visit-example" onClick={() => {
+                setQuery("460218");
+                setVisitPostal("460218");
+              }}>Try Block 218, Bedok · 460218</button>
+            )}
 
             {locError && (
               <div style={{ fontSize: 12, color: "var(--avail-mod)" }}>{locError}</div>
@@ -328,6 +346,7 @@ export function HomeView({
                 <button
                   type="button"
                   className={`time-choice-card ${mode === "now" ? "selected-now" : ""}`}
+                  aria-pressed={mode === "now"}
                   onClick={() => onModeChange("now")}
                 >
                   <div>
@@ -343,12 +362,13 @@ export function HomeView({
 
                 {supportedHorizons.map((h) => {
                   const isSelected = mode === "forecast" && horizon === h;
-                  const targetIso = addHoursIso(forecastMeta?.input_slot_sgt, h);
+                  const targetIso = arrivalSlot(h);
                   return (
                     <button
                       key={h}
                       type="button"
                       className={`time-choice-card ${isSelected ? "selected-forecast" : ""}`}
+                      aria-pressed={isSelected}
                       onClick={() => {
                         onModeChange("forecast");
                         onHorizonChange(h);
@@ -356,10 +376,10 @@ export function HomeView({
                     >
                       <div>
                         <div style={{ fontWeight: 700, fontSize: 13.5, color: "var(--text)" }}>
-                          In {h} {h === 1 ? "hour" : "hours"}
+                          {targetIso ? formatSgtHour(targetIso) : `+${h}h forecast`}
                         </div>
                         <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2 }} className="num">
-                          {targetIso ? formatSgtHour(targetIso) : `+${h}h forecast`}
+                          {h}-hour forecast
                         </div>
                       </div>
                       <Sparkles size={16} color={isSelected ? "#A78BFA" : "#94A3B8"} />
@@ -369,6 +389,11 @@ export function HomeView({
               </div>
             </div>
           </form>
+
+          {visitPostal && (
+            <VisitPlan key={visitPostal} postal={visitPostal} carparks={carparks} loading={loading}
+              mode={mode} horizon={horizon} targetTime={arrivalSlot(horizon)} onUseLive={() => onModeChange("now")} />
+          )}
 
           {/* Popular Areas */}
           <div>

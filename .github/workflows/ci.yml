@@ -78,6 +78,7 @@ jobs:
       - name: Install dependencies & build production bundle
         run: |
           npm ci
+          npm test
           npm run build
 
       - name: Verify PWA & SWA output files

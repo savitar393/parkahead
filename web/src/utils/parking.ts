@@ -9,7 +9,7 @@ export interface DestinationAnchor {
   label: string;
   lat: number;
   lon: number;
-  kind: "area" | "carpark" | "user";
+  kind: "area" | "carpark" | "user" | "block";
 }
 
 export interface RecommendationWeights {
@@ -284,6 +284,47 @@ export function rankCarparks(
 
   scored.sort((a, b) => b.score - a.score || (a.distanceM ?? 99999) - (b.distanceM ?? 99999));
   return scored;
+}
+
+export const VISIT_RADIUS_M = 800;
+
+function visitorParkingOpen(cp: CarparkItem, minuteSgt: number): boolean {
+  const hours = cp.short_term_parking?.trim().toUpperCase();
+  if (minuteSgt < 7 * 60 || minuteSgt >= 22 * 60 + 30) {
+    return hours === "WHOLE DAY" && cp.night_parking?.toUpperCase() === "YES";
+  }
+  return hours === "WHOLE DAY" || hours === "7AM-10.30PM" ||
+    (hours === "7AM-7PM" && minuteSgt < 19 * 60);
+}
+
+export function planVisit(
+  items: CarparkItem[],
+  destination: DestinationAnchor,
+  mode: "now" | "forecast",
+  horizon: ForecastHorizon,
+  targetTime: string | null,
+  now: number,
+  group?: { cars: number; arrival: number }
+): ScoredCarpark[] {
+  const arrival = mode === "now" ? now : Date.parse(targetTime ?? "");
+  if (!Number.isFinite(arrival) || (mode === "forecast" && arrival <= now)) return [];
+  const requiredLots = group?.cars ?? 1;
+  const sgt = new Date((group?.arrival ?? arrival) + 8 * 3600_000);
+  const minuteSgt = sgt.getUTCHours() * 60 + sgt.getUTCMinutes();
+  const eligible = items.filter((cp) => {
+    if (isStuckSensor(cp) || !visitorParkingOpen(cp, minuteSgt)) return false;
+    if (mode === "forecast") {
+      const prediction = horizonForecast(cp, horizon);
+      return prediction !== null && prediction.estimated_available_lots >= requiredLots &&
+        forecastAvailabilityRate(cp, horizon) !== null &&
+        (!prediction.target_slot_sgt || Date.parse(prediction.target_slot_sgt) === arrival);
+    }
+    const age = now - Date.parse(cp.event_time_utc ?? "");
+    return age >= 0 && age <= 20 * 60_000 && (cp.lots_available ?? 0) >= requiredLots;
+  });
+  return rankCarparks(eligible, {
+    anchor: destination, mode, horizon, radiusM: VISIT_RADIUS_M, weights: WEIGHT_PRESETS.balanced,
+  }).slice(0, 2);
 }
 
 export function formatSgtShort(iso: string | null | undefined): string {

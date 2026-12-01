@@ -35,7 +35,13 @@
 
 ## Overview
 
-**ParkAhead** (`parkahead`) is a serverless data lakehouse, closed-loop MLOps pipeline, and Progressive Web App (PWA) for Singapore HDB parking. It tracks real-time carpark lots and forecasts occupancy at `+1h`, `+2h`, and `+3h`.
+**ParkAhead** helps people driving to a scheduled HDB visit choose where to park before they leave. On Home, enter the block’s six-digit postal code (try **460218**, Block 218 in Bedok), choose live availability or a forecast arrival time, and select **Find parking**. The plan shows a first choice and, when available, a backup within 800 m of the block. Each option links to driving directions and the walking route to the building. The distance shown in the app is straight-line distance to the block footprint.
+
+For a community event, select **Plan parking for an event** on Home. Enter the HDB postal code, arrival time in Singapore, and expected number of cars. Share the invitation by link or WhatsApp. Guests can get public transport directions immediately. Within three hours of arrival the invitation looks for the nearest available forecast snapshot within 30 minutes of the event time. It shows car parks with enough estimated spaces for the group and switches to live availability within 15 minutes of arrival. Spaces are estimates and cannot be reserved through the invitation.
+
+The intended contribution to **SDG 11, target 11.6**, is less driving while looking for parking on trips people already make. A pilot with drivers making home visits can measure first-choice parking success, extra distance driven, and time from entering the estate to reaching the block. These outcomes still need field validation. [UN target 11.6](https://sdgs.un.org/goals/goal11)
+
+The postal index contains information from HDB Existing Building accessed on 1 December 2026, made available under the Singapore Open Data Licence. To refresh it, download the GeoJSON and run `python scripts/build_hdb_block_index.py <geojson-path>`. [HDB Existing Building](https://data.gov.sg/datasets/d_16b157c52ed637edd6ba1232e026258d/view) · [Singapore Open Data Licence](https://data.gov.sg/open-data-licence)
 
 The pipeline polls Singapore HDB availability every 5 minutes. It joins temporal features with HDB facility metadata, MOM public holidays, and live NEA rainfall. Azure Functions serves `P10` to `P90` confidence bands and TreeSHAP factor explanations while tracking live accuracy and rolling-24h PSI drift.
 

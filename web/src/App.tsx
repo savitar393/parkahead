@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Home,
   Compass,
@@ -19,6 +19,7 @@ import {
   type SummaryResponse,
 } from "./api";
 import { HomeView } from "./components/HomeView";
+import { EventParking } from "./components/EventParking";
 import { ExploreView } from "./components/ExploreView";
 import { ForecastView } from "./components/ForecastView";
 import { CompareView } from "./components/CompareView";
@@ -40,6 +41,12 @@ type PageId = "home" | "explore" | "forecast" | "compare" | "insights" | "saved"
 
 export default function App() {
   const [page, setPage] = useState<PageId>("home");
+  const [hash, setHash] = useState(() => window.location.hash);
+  useEffect(() => {
+    const changed = () => setHash(window.location.hash);
+    window.addEventListener("hashchange", changed);
+    return () => window.removeEventListener("hashchange", changed);
+  }, []);
   const [mode, setMode] = useState<"now" | "forecast">("forecast");
   const [horizon, setHorizon] = useState<ForecastHorizon>(1);
   const [shelteredQuickFilter, setShelteredQuickFilter] = useState(false);
@@ -57,29 +64,38 @@ export default function App() {
   const [recentSearches, setRecentSearches] = useState<string[]>(() => loadRecentSearches());
   const [compareIds, setCompareIds] = useState<string[]>([]);
 
+  const activeRefresh = useRef<AbortController | null>(null);
   const fetchCore = useCallback(async () => {
+    activeRefresh.current?.abort();
+    const controller = new AbortController();
+    activeRefresh.current = controller;
+    const { signal } = controller;
     setLoading(true);
     setError(null);
+    // The parking plan can render while optional analytics are loading or unavailable.
+    void api.summary(signal).then(value => {
+      if (!signal.aborted) setSummary(value);
+    }, () => {});
+    void api.modelHealth(signal).then(value => {
+      if (!signal.aborted && value) setModelHealth(value);
+    }, () => {});
     try {
-      const [sumData, cpData, mhData] = await Promise.all([
-        api.summary(),
-        api.carparks({ limit: 2500, sort: "available_desc" }),
-        api.modelHealth().catch(() => null),
-      ]);
-      setSummary(sumData);
-      setCarparksResp(cpData);
-      if (mhData) setModelHealth(mhData);
+      const result = await api.carparks({ limit: 2500, sort: "available_desc" }, signal);
+      if (!signal.aborted) setCarparksResp(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not reach Azure Functions API");
+      if (!signal.aborted) setError(err instanceof Error ? err.message : "Could not reach Azure Functions API");
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     fetchCore();
     const timer = window.setInterval(fetchCore, 120_000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      activeRefresh.current?.abort();
+    };
   }, [fetchCore]);
 
   const carparks = carparksResp?.items ?? [];
@@ -185,6 +201,10 @@ export default function App() {
     .map((h) => `+${h}h`)
     .join("/");
 
+  if (hash === "#event" || hash.startsWith("#event?")) {
+    return <EventParking hash={hash} carparks={carparks} forecastMeta={forecastMeta} loading={loading} />;
+  }
+
   return (
     <div className="pa-shell">
       {/* Desktop Navigation Rail */}
@@ -283,6 +303,7 @@ export default function App() {
         {page === "home" && (
           <HomeView
             carparks={carparks}
+            loading={loading}
             forecastMeta={forecastMeta}
             sourceTimeUtc={sourceTimeUtc}
             weather={weather}
