@@ -84,6 +84,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
     })) ?? [];
 
   const m = modelHealth?.active_model;
+  const auxModels = modelHealth?.aux_models;
   const d = modelHealth?.drift_report;
   const valModels = m?.validation?.models ?? {};
   const comparisonRows = Object.entries(valModels).map(([key, stats]: [string, any]) => ({
@@ -619,6 +620,123 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
               </section>
             )}
 
+            {/* Multi-Vehicle LightGBM Models (Car C · Motorcycle Y · Heavy H) */}
+            {auxModels && Object.keys(auxModels.lot_types ?? {}).length > 0 && (
+              <section className="pa-card">
+                <div className="pa-card-title">
+                  <span>Multi-Vehicle LightGBM Benchmark (Car C · Motorcycle Y · Heavy H)</span>
+                  <span className="pill pill-lime num">3 Dedicated Models · +1h/+2h/+3h</span>
+                </div>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Vehicle Lot Type</th>
+                      <th>Cohort</th>
+                      <th>Features</th>
+                      <th>Test +1h MAE</th>
+                      <th>Test +2h / +3h</th>
+                      <th>Lots MAE</th>
+                      <th>Test R²</th>
+                      <th>Gain vs Persist.</th>
+                      <th>P10–P90 Cov.</th>
+                      <th>NEA Rain Gain</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {m?.test?.models?.lightgbm && (
+                      <tr>
+                        <td style={{ fontWeight: 700, color: "var(--accent)" }}>Car (C)</td>
+                        <td className="num">{m.cohort_size.toLocaleString()}</td>
+                        <td className="num">{m.features.length}</td>
+                        <td className="num" style={{ fontWeight: 700, color: "var(--accent)" }}>
+                          {Number(m.test.models.lightgbm.occupancy_mae_pp).toFixed(2)} pp
+                        </td>
+                        <td className="num" style={{ color: "var(--text-muted)" }}>
+                          {m.multi_horizon?.["2h"]?.test?.occupancy_mae_pp?.toFixed(2) ?? "—"} /{" "}
+                          {m.multi_horizon?.["3h"]?.test?.occupancy_mae_pp?.toFixed(2) ?? "—"} pp
+                        </td>
+                        <td className="num">
+                          {Number(m.test.models.lightgbm.available_lots_mae).toFixed(2)} lots
+                        </td>
+                        <td className="num">{Number(m.test.models.lightgbm.r2).toFixed(4)}</td>
+                        <td className="num" style={{ color: "var(--avail-high)", fontWeight: 600 }}>
+                          {m.test.models.persistence?.occupancy_mae_pp
+                            ? `+${(
+                                (1 -
+                                  m.test.models.lightgbm.occupancy_mae_pp /
+                                    m.test.models.persistence.occupancy_mae_pp) *
+                                100
+                              ).toFixed(1)}%`
+                            : "—"}
+                        </td>
+                        <td className="num">
+                          {m.multi_horizon?.["1h"]?.test_quantiles?.empirical_coverage_80_pct?.toFixed(1) ?? "—"}%
+                        </td>
+                        <td className="num" style={{ color: "var(--historical)" }}>
+                          {(
+                            (m.feature_importance_gain_pct?.rainfall_island_mean_mm ?? 0) +
+                            (m.feature_importance_gain_pct?.is_raining ?? 0)
+                          ).toFixed(2)}
+                          %
+                        </td>
+                      </tr>
+                    )}
+                    {(["Y", "H"] as const).map((lt) => {
+                      const info = auxModels.lot_types[lt];
+                      if (!info) return null;
+                      return (
+                        <tr key={lt}>
+                          <td style={{ fontWeight: 700, color: "var(--forecast)" }}>
+                            {info.lot_type_label}
+                          </td>
+                          <td className="num">
+                            {info.cohort_size.toLocaleString()}
+                            {info.total_observed_carparks
+                              ? ` / ${info.total_observed_carparks}`
+                              : ""}
+                          </td>
+                          <td className="num">{info.feature_count}</td>
+                          <td className="num" style={{ fontWeight: 700, color: "var(--forecast)" }}>
+                            {info.test_mae_pp.toFixed(2)} pp
+                          </td>
+                          <td className="num" style={{ color: "var(--text-muted)" }}>
+                            {info.multi_horizon_test_mae_pp?.["2h"]?.toFixed(2) ?? "—"} /{" "}
+                            {info.multi_horizon_test_mae_pp?.["3h"]?.toFixed(2) ?? "—"} pp
+                          </td>
+                          <td className="num">{info.test_available_lots_mae.toFixed(2)} lots</td>
+                          <td className="num">{info.test_r2.toFixed(4)}</td>
+                          <td
+                            className="num"
+                            style={{
+                              color:
+                                info.test_mae_gain_vs_persistence_pct >= 0
+                                  ? "var(--avail-high)"
+                                  : "var(--avail-mod)",
+                              fontWeight: 600,
+                            }}
+                          >
+                            {info.test_mae_gain_vs_persistence_pct >= 0 ? "+" : ""}
+                            {info.test_mae_gain_vs_persistence_pct.toFixed(1)}%
+                          </td>
+                          <td className="num">
+                            {info.coverage_80_test_pct?.["1h"]?.toFixed(1) ?? "—"}%
+                          </td>
+                          <td className="num" style={{ color: "var(--historical)" }}>
+                            {info.rainfall_gain_share_pct.toFixed(2)}%
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 8 }}>
+                  All three vehicle models are evaluated on the exact same 7-week Singapore archive
+                  (4w train / 1w val / 1w test, static sensors excluded strictly on training split)
+                  with zero-leakage exact-hour lags and NEA rainfall ablation.
+                </div>
+              </section>
+            )}
+
             <div className="two-col">
               {/* LightGBM vs HistGB vs Baselines */}
               <section className="pa-card">
@@ -803,7 +921,8 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
                 <div>
                   <strong style={{ color: "var(--text)" }}>Multi-Horizon &amp; Explainable ML</strong>
                   <p style={{ margin: "6px 0 0" }}>
-                    Nine LightGBM boosters predict car lot type <code>C</code> occupancy at{" "}
+                    Dedicated 9-booster LightGBM ensembles predict Car (<code>C</code>), Motorcycle (
+                    <code>Y</code>), and Heavy Vehicle (<code>H</code>) occupancy at{" "}
                     <code>+1h/+2h/+3h</code> alongside calibrated <code>P10–P90</code> intervals and
                     TreeSHAP factor attribution, trained strictly on dynamic carparks with zero gap
                     bridging.

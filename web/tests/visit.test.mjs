@@ -193,3 +193,47 @@ test("switches vehicle lot types cleanly between Car C, Motorcycle Y, and Heavy 
   assert.deepEqual(bikes.map((r) => r.carpark.carpark_number), ["MIXED"]);
   assert.equal(bikes[0].usedForecast, false);
 });
+
+test("projects Motorcycle Y and Heavy H ML forecasts cleanly across ranking and verdicts", () => {
+  const forecastedBike = carpark("BK1", {
+    total_lots: 100, lots_available: 10, occupancy_rate: 0.9,
+    lots_by_type: {
+      Y: {
+        total_lots: 60, lots_available: 42, occupancy_rate: 0.3,
+        forecast: {
+          eligibility: "eligible",
+          in_trained_cohort: true,
+          predicted_occupancy_rate: 0.25,
+          estimated_available_lots: 45,
+          predicted_delta_lots: 3,
+          confidence_band: {
+            occupancy_p10: 0.20,
+            occupancy_p90: 0.35,
+            available_lots_low: 39,
+            available_lots_high: 48,
+            interval_width_pp: 15,
+          },
+          horizons: {
+            "1h": { horizon_hours: 1, target_slot_sgt: "", predicted_occupancy_rate: 0.25, estimated_available_lots: 45, predicted_delta_lots: 3, confidence_band: null },
+            "3h": { horizon_hours: 3, target_slot_sgt: "", predicted_occupancy_rate: 0.30, estimated_available_lots: 42, predicted_delta_lots: 0, confidence_band: null },
+          },
+        },
+      },
+    },
+  });
+
+  const proj = parking.projectCarparkForVehicle(forecastedBike, "Y");
+  assert.ok(proj);
+  assert.equal(proj.total_lots, 60);
+  assert.equal(proj.lots_available, 42);
+  assert.equal(parking.forecastAvailableLots(proj, 1), 45);
+  assert.equal(parking.forecastAvailableLots(proj, 3), 42);
+  assert.equal(parking.parkingConfidenceVerdict(proj, 1, "forecast").level, "safe");
+
+  const ranked = parking.rankCarparks([forecastedBike], {
+    anchor: building, mode: "forecast", horizon: 1, radiusM: 1500,
+    weights: parking.WEIGHT_PRESETS.balanced, vehicle: "Y",
+  });
+  assert.equal(ranked[0].usedForecast, true);
+  assert.equal(ranked[0].carpark.lots_available, 42);
+});

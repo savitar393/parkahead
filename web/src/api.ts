@@ -10,6 +10,7 @@ export interface LotTypeSnapshot {
   total_lots: number;
   lots_available: number;
   occupancy_rate: number | null;
+  forecast?: ForecastFields | null;
 }
 
 export interface ConfidenceBand {
@@ -259,6 +260,38 @@ export interface MultiHorizonMetricBlock {
   };
 }
 
+export interface AuxLotModelSummary {
+  lot_type: "Y" | "H" | string;
+  lot_type_label: string;
+  promoted: boolean;
+  model_version: string;
+  winning_candidate: string;
+  feature_count: number;
+  cohort_size: number;
+  total_observed_carparks?: number;
+  dynamic_sensor_share_pct?: number;
+  cohort_sample?: string[];
+  excluded_static_sensors?: {
+    constant_full_count?: number;
+    constant_empty_count?: number;
+    static_season_count?: number;
+  };
+  val_mae_pp: number;
+  test_mae_pp: number;
+  test_r2: number;
+  test_available_lots_mae: number;
+  test_persistence_mae_pp: number;
+  test_mae_gain_vs_persistence_pct: number;
+  ablation_val_27f_mae_pp?: number;
+  ablation_val_29f_local_rain_mae_pp?: number;
+  rainfall_gain_share_pct: number;
+  multi_horizon_test_mae_pp?: Record<string, number>;
+  coverage_80_test_pct?: Record<string, number>;
+  top_features?: Array<[string, number]>;
+  live_scored_count?: number | null;
+  live_total_carparks?: number | null;
+}
+
 export interface ModelHealthResponse {
   active_model: {
     model_version: string;
@@ -292,6 +325,12 @@ export interface ModelHealthResponse {
     model_comparison: Record<string, any> | null;
     promotion_decision: Record<string, any> | null;
   };
+  aux_models?: {
+    updated_at_utc?: string | null;
+    run_uuid?: string | null;
+    live_input_slot_sgt?: string | null;
+    lot_types: Record<string, AuxLotModelSummary>;
+  } | null;
   drift_report: {
     schema_version?: number;
     evaluated_at_utc: string;
@@ -584,8 +623,13 @@ export const api = {
   },
   carparkDetail: (id: string, signal?: AbortSignal) =>
     getJson<CarparkItem>(`/carparks/${encodeURIComponent(id)}`, signal),
-  history: (id: string, hours = 48, signal?: AbortSignal) =>
-    getJson<HistoryResponse>(`/carparks/${encodeURIComponent(id)}/history?hours=${hours}`, signal),
+  history: (id: string, hours = 48, signal?: AbortSignal, lotType: VehicleLotType = "C") => {
+    const ltParam = lotType && lotType !== "C" ? `&lot_type=${encodeURIComponent(lotType)}` : "";
+    return getJson<HistoryResponse>(
+      `/carparks/${encodeURIComponent(id)}/history?hours=${hours}${ltParam}`,
+      signal
+    );
+  },
   alternatives: (carparkId: string, radiusM = 1200, signal?: AbortSignal) =>
     getJson<AlternativesResponse>(
       `/alternatives?carpark_id=${encodeURIComponent(carparkId)}&radius_m=${radiusM}&limit=5`,

@@ -288,13 +288,6 @@ export function HomeView({
               </button>
             </div>
 
-            {!visitPostal && !query && (
-              <button type="button" className="visit-example" onClick={() => {
-                setQuery("460218");
-                setVisitPostal("460218");
-              }}>Try Block 218, Bedok · 460218</button>
-            )}
-
             {locError && (
               <div style={{ fontSize: 12, color: "var(--avail-mod)" }}>{locError}</div>
             )}

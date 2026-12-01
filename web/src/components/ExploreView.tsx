@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 import {
   SlidersHorizontal,
   Bookmark,
@@ -13,7 +13,6 @@ import {
   Car,
   Bike,
   Truck,
-  ChevronLeft,
   ChevronRight,
 } from "lucide-react";
 import type {
@@ -37,9 +36,9 @@ import {
   formatDistance,
   isShelteredCarpark,
   parkingConfidenceVerdict,
+  projectCarparkForVehicle,
   rankCarparks,
   tierColor,
-  vehicleLotView,
   type DestinationAnchor,
   type RecommendationWeights,
   type SavedPlace,
@@ -47,6 +46,7 @@ import {
 } from "../utils/parking";
 import { estimateHdbFee } from "../utils/fees";
 import { landmarkToAnchor, searchLandmarks, walkingMinutes } from "../utils/landmarks";
+import { useResultsScroll } from "../utils/useResultsScroll";
 
 interface Props {
   carparks: CarparkItem[];
@@ -71,7 +71,32 @@ interface Props {
   onToggleCompare: (id: string) => void;
 }
 
-export function ExploreView({
+function ParkingResultsSidebar({ children }: { children: ReactNode }) {
+  const [collapsed, setCollapsed] = useState(false);
+
+  return (
+    <div className={`results-panel-wrap ${collapsed ? "collapsed" : ""}`}>
+      <div className="results-panel-track">
+        <button
+          type="button"
+          className="pa-edge-toggle pa-edge-toggle-right"
+          onClick={() => setCollapsed(value => !value)}
+          aria-label={collapsed ? "Expand recommended parking list" : "Collapse recommended parking list"}
+          aria-expanded={!collapsed}
+          aria-controls="parking-results-sidebar"
+          title={collapsed ? "Show parking list" : "Hide parking list"}
+        >
+          <ChevronRight size={15} aria-hidden="true" />
+        </button>
+        <aside id="parking-results-sidebar" className="results-panel" aria-label="Recommended parking list">
+          {children}
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+export const ExploreView = memo(function ExploreView({
   carparks,
   forecastMeta,
   sourceTimeUtc,
@@ -97,7 +122,7 @@ export function ExploreView({
   const [weights, setWeights] = useState<RecommendationWeights>(WEIGHT_PRESETS.balanced);
   const [vehicle, setVehicle] = useState<VehicleLotType>("C");
   const [showFilters, setShowFilters] = useState(false);
-  const [listCollapsed, setListCollapsed] = useState(false);
+  const resultsList = useResultsScroll();
 
   const [radiusM, setRadiusM] = useState(1500);
   const [carparkType, setCarparkType] = useState("");
@@ -168,37 +193,37 @@ export function ExploreView({
 
   const filtered = useMemo(() => {
     const q = searchText.trim().toLowerCase();
-    return carparks.filter((cp) => {
-      const vView = vehicleLotView(cp, vehicle);
-      if (!vView) return false;
-      if (vehicle === "C" && hideConstantFull && cp.data_quality_flag === "constant_full") return false;
-      if (vehicle === "C" && cohortOnly && !cp.forecast?.in_trained_cohort) return false;
-      if (carparkType && (cp.car_park_type ?? "").toUpperCase() !== carparkType) return false;
-      if (shelteredOnly && !isShelteredCarpark(cp)) return false;
-      if (nightOnly && (cp.night_parking ?? "").toUpperCase() !== "YES") return false;
+    const out: CarparkItem[] = [];
+    for (const rawCp of carparks) {
+      const cp = projectCarparkForVehicle(rawCp, vehicle);
+      if (!cp) continue;
+      if (vehicle === "C" && hideConstantFull && cp.data_quality_flag === "constant_full") continue;
+      if (cohortOnly && !cp.forecast?.in_trained_cohort) continue;
+      if (carparkType && (cp.car_park_type ?? "").toUpperCase() !== carparkType) continue;
+      if (shelteredOnly && !isShelteredCarpark(cp)) continue;
+      if (nightOnly && (cp.night_parking ?? "").toUpperCase() !== "YES") continue;
       if (freeOnly && ((cp.free_parking ?? "NO").toUpperCase() === "NO" || !cp.free_parking)) {
-        return false;
+        continue;
       }
       if (minGantryM > 0) {
         const gh = cp.gantry_height;
-        if (gh === null || gh === undefined) return false;
+        if (gh === null || gh === undefined) continue;
         // HDB gantry_height == 0 means open-air surface lots without overhead clearance limit
-        if (gh > 0 && gh < minGantryM) return false;
+        if (gh > 0 && gh < minGantryM) continue;
       }
-      const predLots = vehicle === "C" ? forecastAvailableLots(cp, horizon) : null;
+      const predLots = forecastAvailableLots(cp, horizon);
       const effLots =
-        vehicle === "C" && mode === "forecast" && predLots !== null
-          ? predLots
-          : (vView.lots_available ?? 0);
-      if (effLots < minLots) return false;
+        mode === "forecast" && predLots !== null ? predLots : (cp.lots_available ?? 0);
+      if (effLots < minLots) continue;
 
       if (q && !anchor) {
         const inCode = cp.carpark_number.toLowerCase().includes(q);
         const inAddr = (cp.address ?? "").toLowerCase().includes(q);
-        if (!inCode && !inAddr) return false;
+        if (!inCode && !inAddr) continue;
       }
-      return true;
-    });
+      out.push(cp);
+    }
+    return out;
   }, [
     carparks,
     vehicle,
@@ -237,18 +262,15 @@ export function ExploreView({
   );
 
   const mapItems = useMemo(() => ranked.map((r) => r.carpark), [ranked]);
-  const selectedCarpark = useMemo(
-    () => (selectedId ? carparks.find((c) => c.carpark_number === selectedId) ?? null : null),
-    [carparks, selectedId]
-  );
+  const selectedCarpark = useMemo(() => {
+    if (!selectedId) return null;
+    const raw = carparks.find((c) => c.carpark_number === selectedId) ?? null;
+    return raw ? projectCarparkForVehicle(raw, vehicle) ?? raw : null;
+  }, [carparks, selectedId, vehicle]);
   const supportedHorizons = (forecastMeta?.supported_horizons_hours ?? [1, 2, 3]) as ForecastHorizon[];
 
   return (
-    <div
-      className={`explore-shell ${selectedCarpark ? "has-detail" : ""} ${
-        listCollapsed ? "list-collapsed" : ""
-      }`}
-    >
+    <div className={`explore-shell ${selectedCarpark ? "has-detail" : ""}`}>
       <div className="explore-map-wrap">
         <CarparkMap
           items={mapItems}
@@ -276,24 +298,7 @@ export function ExploreView({
         />
       </div>
 
-      {/* Smart Recommendations & Results Panel (Shrinkable, fixed border-edge arrow) */}
-      <div className={`results-panel-wrap ${listCollapsed ? "collapsed" : ""}`}>
-        <button
-          type="button"
-          className="pa-edge-toggle pa-edge-toggle-right"
-          onClick={() => setListCollapsed((v) => !v)}
-          aria-label={listCollapsed ? "Expand recommended parking list" : "Collapse recommended parking list"}
-          aria-expanded={!listCollapsed}
-          title={listCollapsed ? "Show parking list" : "Hide parking list"}
-        >
-          {listCollapsed ? <ChevronLeft size={15} /> : <ChevronRight size={15} />}
-        </button>
-
-        <aside
-          className={`results-panel ${listCollapsed ? "collapsed" : ""}`}
-          aria-label="Recommended parking list"
-        >
-          <div className="results-panel-inner">
+      <ParkingResultsSidebar>
             <div className="results-header">
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                 <div style={{ minWidth: 0 }}>
@@ -303,9 +308,13 @@ export function ExploreView({
                   <div style={{ fontSize: 12, color: "var(--text-muted)" }} className="num">
                     {ranked.length.toLocaleString()} carparks ·{" "}
                     {vehicle === "Y"
-                      ? "Motorcycle (Y) live telemetry"
+                      ? mode === "forecast"
+                        ? `Motorcycle (Y) · +${horizon}h LightGBM`
+                        : "Motorcycle (Y) · live & ML"
                       : vehicle === "H"
-                      ? "Heavy vehicle (H) live telemetry"
+                      ? mode === "forecast"
+                        ? `Heavy (H) · +${horizon}h LightGBM`
+                        : "Heavy (H) · live & ML"
                       : mode === "forecast"
                       ? `Ranked by +${horizon}h forecast`
                       : "Ranked by latest observation"}
@@ -533,7 +542,7 @@ export function ExploreView({
           )}
         </div>
 
-        <div className="results-list" role="listbox" aria-label="Carpark recommendations">
+        <div ref={resultsList} className="results-list" role="listbox" aria-label="Carpark recommendations">
           {ranked.length === 0 ? (
             <div style={{ padding: 20, textAlign: "center", color: "var(--text-muted)" }}>
               <div style={{ fontWeight: 600, color: "var(--text)", marginBottom: 4 }}>
@@ -546,18 +555,17 @@ export function ExploreView({
           ) : (
             ranked.slice(0, 120).map((entry, idx) => {
               const cp = entry.carpark;
-              const vView = vehicleLotView(cp, vehicle);
-              const curRate = vView?.availability_rate ?? currentAvailabilityRate(cp);
-              const predRate = vehicle === "C" ? forecastAvailabilityRate(cp, horizon) : null;
-              const predLots = vehicle === "C" ? forecastAvailableLots(cp, horizon) : null;
-              const band = vehicle === "C" ? forecastConfidenceBand(cp, horizon) : null;
+              const curRate = currentAvailabilityRate(cp);
+              const predRate = forecastAvailabilityRate(cp, horizon);
+              const predLots = forecastAvailableLots(cp, horizon);
+              const band = forecastConfidenceBand(cp, horizon);
               const curTier = availabilityTier(curRate);
               const predTier = availabilityTier(predRate);
-              const delta = vehicle === "C" ? expectedDeltaFromNow(cp, horizon) : null;
+              const delta = expectedDeltaFromNow(cp, horizon);
               const isSaved = savedSet.has(cp.carpark_number);
               const isCompared = compareSet.has(cp.carpark_number);
               const isStuck = vehicle === "C" && cp.data_quality_flag === "constant_full";
-              const verdict = vehicle === "C" ? parkingConfidenceVerdict(cp, horizon, mode) : null;
+              const verdict = parkingConfidenceVerdict(cp, horizon, mode);
               const fee2h = vehicle === "C" ? estimateHdbFee(cp, evalArrivalMs, 120) : null;
 
               return (
@@ -615,7 +623,7 @@ export function ExploreView({
                             {vehicle === "Y" ? "Motorcycle (Y)" : "Heavy (H)"}
                           </span>
                         )}
-                        {!isStuck && vehicle === "C" && cp.forecast?.in_trained_cohort && (
+                        {!isStuck && cp.forecast?.in_trained_cohort && (
                           <span className="pill pill-forecast">
                             <Sparkles size={10} /> Cohort
                           </span>
@@ -665,10 +673,10 @@ export function ExploreView({
                           : "Available now"}
                       </div>
                       <div className="mini-metric-val" style={{ color: tierColor(curTier) }}>
-                        {vView?.lots_available ?? "—"}
+                        {cp.lots_available ?? "—"}
                         <span style={{ fontSize: 11, fontWeight: 400, color: "var(--text-muted)" }}>
                           {" "}
-                          / {vView?.total_lots ?? "—"}
+                          / {cp.total_lots ?? "—"}
                         </span>
                       </div>
                     </div>
@@ -681,13 +689,9 @@ export function ExploreView({
                       }}
                     >
                       <div className="mini-metric-label" style={{ color: "var(--forecast)" }}>
-                        {vehicle === "C" ? `In ${horizon}h (est.)` : "ML Forecast"}
+                        In {horizon}h (est.)
                       </div>
-                      {vehicle !== "C" ? (
-                        <div style={{ fontSize: 11.5, color: "var(--text-subtle)", marginTop: 4 }}>
-                          Car (C) lots only
-                        </div>
-                      ) : predLots !== null ? (
+                      {predLots !== null ? (
                         <>
                           <div
                             className="mini-metric-val"
@@ -721,6 +725,13 @@ export function ExploreView({
                             </div>
                           )}
                         </>
+                      ) : cp.forecast?.eligibility === "static_season_counter" ? (
+                        <div
+                          style={{ fontSize: 11, color: "var(--text-subtle)", marginTop: 4 }}
+                          title="This HDB lot reports a fixed season-parking allocation rather than a live gantry counter."
+                        >
+                          Static / season lot
+                        </div>
                       ) : (
                         <div style={{ fontSize: 12, color: "var(--text-subtle)", marginTop: 3 }}>
                           Unavailable
@@ -770,13 +781,12 @@ export function ExploreView({
             })
           )}
         </div>
-          </div>
-        </aside>
-      </div>
+      </ParkingResultsSidebar>
 
       {selectedCarpark && (
         <CarparkDetail
           carpark={selectedCarpark}
+          vehicle={vehicle}
           forecastMeta={forecastMeta}
           sourceTimeUtc={sourceTimeUtc}
           weather={weather}
@@ -797,4 +807,4 @@ export function ExploreView({
       )}
     </div>
   );
-}
+});

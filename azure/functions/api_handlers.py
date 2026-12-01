@@ -24,6 +24,8 @@ except ImportError:  # Allows running pure-Python unit tests without Azure SDK i
 from drift_monitor import DRIFT_REPORT_BLOB, compute_drift_report
 from enrichment import WEATHER_LATEST_BLOB, fetch_live_rainfall
 from feature_cache import (
+    AUX_HISTORY_BLOB,
+    AUX_LATEST_FEATURES_BLOB,
     HISTORY_BLOB,
     LATEST_FEATURES_BLOB,
     detect_sensor_anomalies,
@@ -32,9 +34,14 @@ from feature_cache import (
 )
 from geo import haversine_meters
 from inference_engine import (
+    AUX_FORECAST_LATEST_BLOB,
+    AUX_SUMMARY_BLOB,
     FORECAST_LATEST_BLOB,
+    load_active_aux_models,
     load_active_model,
+    publish_aux_forecast_snapshot,
     publish_hourly_forecast_snapshot,
+    score_aux_feature_cache,
     score_feature_cache,
 )
 
@@ -136,6 +143,10 @@ def _load_latest_forecast(serving: ContainerClient) -> dict[str, Any] | None:
     return doc
 
 
+def _load_latest_aux_forecast(serving: ContainerClient) -> dict[str, Any] | None:
+    return _cached_json(serving, AUX_FORECAST_LATEST_BLOB, ttl_seconds=20.0, cache_missing=True)
+
+
 def _load_live_weather(serving: ContainerClient, *, refresh: bool = False) -> dict[str, Any] | None:
     """Load cached NEA rainfall snapshot; refresh from NEA only on ops/batch inference."""
     cached = _cached_json(serving, WEATHER_LATEST_BLOB, ttl_seconds=120.0)
@@ -193,6 +204,29 @@ def _load_sensor_anomalies(serving: ContainerClient) -> dict[str, dict[str, Any]
     return anomalies
 
 
+def _format_forecast_fields(
+    pred: dict[str, Any] | None,
+    *,
+    include_explanation: bool = False,
+) -> dict[str, Any] | None:
+    if not pred:
+        return None
+    forecast_obj: dict[str, Any] = {
+        "eligibility": pred.get("eligibility"),
+        "in_trained_cohort": pred.get("in_trained_cohort"),
+        "predicted_occupancy_rate": pred.get("predicted_occupancy_rate"),
+        "estimated_available_lots": pred.get("estimated_available_lots"),
+        "predicted_delta_lots": pred.get("predicted_delta_lots"),
+    }
+    if pred.get("confidence_band") is not None:
+        forecast_obj["confidence_band"] = pred["confidence_band"]
+    if pred.get("horizons") is not None:
+        forecast_obj["horizons"] = pred["horizons"]
+    if include_explanation and pred.get("explanation") is not None:
+        forecast_obj["explanation"] = pred["explanation"]
+    return forecast_obj
+
+
 def _build_carpark_item(
     cp_id: str,
     obs: dict[str, Any] | None,
@@ -200,6 +234,7 @@ def _build_carpark_item(
     pred: dict[str, Any] | None,
     anomaly: dict[str, Any] | None = None,
     aux_lots: dict[str, Any] | None = None,
+    aux_preds: dict[str, dict[str, Any]] | None = None,
     *,
     include_explanation: bool = False,
 ) -> dict[str, Any]:
@@ -207,21 +242,7 @@ def _build_carpark_item(
     avail = int(obs["lots_available"]) if obs else (pred.get("current_lots_available") if pred else None)
     occ = round(1.0 - (avail / total), 6) if (total and total > 0 and avail is not None) else None
 
-    forecast_obj: dict[str, Any] | None = None
-    if pred:
-        forecast_obj = {
-            "eligibility": pred.get("eligibility"),
-            "in_trained_cohort": pred.get("in_trained_cohort"),
-            "predicted_occupancy_rate": pred.get("predicted_occupancy_rate"),
-            "estimated_available_lots": pred.get("estimated_available_lots"),
-            "predicted_delta_lots": pred.get("predicted_delta_lots"),
-        }
-        if pred.get("confidence_band") is not None:
-            forecast_obj["confidence_band"] = pred["confidence_band"]
-        if pred.get("horizons") is not None:
-            forecast_obj["horizons"] = pred["horizons"]
-        if include_explanation and pred.get("explanation") is not None:
-            forecast_obj["explanation"] = pred["explanation"]
+    forecast_obj = _format_forecast_fields(pred, include_explanation=include_explanation)
 
     item: dict[str, Any] = {
         "carpark_number": cp_id,
@@ -247,11 +268,16 @@ def _build_carpark_item(
         for lt in ("Y", "H"):
             entry = aux_lots.get(lt)
             if isinstance(entry, dict) and entry.get("total_lots") is not None:
-                lots_map[lt] = {
+                lt_obj: dict[str, Any] = {
                     "total_lots": int(entry["total_lots"]),
                     "lots_available": int(entry["lots_available"]),
                     "occupancy_rate": entry.get("occupancy_rate"),
                 }
+                lt_pred = aux_preds.get(lt) if aux_preds else None
+                lt_fc = _format_forecast_fields(lt_pred, include_explanation=include_explanation)
+                if lt_fc is not None:
+                    lt_obj["forecast"] = lt_fc
+                lots_map[lt] = lt_obj
         if lots_map:
             item["lots_by_type"] = lots_map
     return item
@@ -313,12 +339,14 @@ def handle_health(serving: ContainerClient, models: ContainerClient) -> dict[str
 def handle_list_carparks(serving: ContainerClient, params: dict[str, str]) -> dict[str, Any]:
     pointer, current_map = _load_current_state(serving)
     forecast_doc = _load_latest_forecast(serving)
+    aux_forecast_doc = _load_latest_aux_forecast(serving)
 
     version_sig = (
         pointer.get("source_time_utc") if pointer else None,
         forecast_doc.get("issued_at_utc") if forecast_doc else None,
         forecast_doc.get("is_expired") if forecast_doc else None,
         forecast_doc.get("model_version") if forecast_doc else None,
+        aux_forecast_doc.get("issued_at_utc") if aux_forecast_doc else None,
     )
     canonical_params = tuple(sorted((k, v) for k, v in params.items() if v != ""))
     resp_key = f"carparks:{serving.container_name}:{version_sig}:{canonical_params}"
@@ -328,6 +356,7 @@ def handle_list_carparks(serving: ContainerClient, params: dict[str, str]) -> di
         anomalies = _load_sensor_anomalies(serving)
         lot_types_map = _load_lot_types(serving)
         preds = forecast_doc.get("predictions", {}) if forecast_doc else {}
+        aux_preds_by_type = aux_forecast_doc.get("predictions_by_type", {}) if aux_forecast_doc else {}
 
         query = (params.get("q") or "").strip().lower()
         cp_type = (params.get("car_park_type") or "").strip().upper()
@@ -410,7 +439,20 @@ def handle_list_carparks(serving: ContainerClient, params: dict[str, str]) -> di
                 if max_lon is not None and lon > max_lon:
                     continue
 
-            items.append(_build_carpark_item(cp_id, obs, meta, pred, anom, aux_lots, include_explanation=False))
+            aux_cp_preds = (
+                {
+                    lt: aux_preds_by_type[lt][cp_id]
+                    for lt in ("Y", "H")
+                    if lt in aux_preds_by_type and cp_id in aux_preds_by_type[lt]
+                }
+                if aux_lots and aux_preds_by_type
+                else None
+            )
+            items.append(
+                _build_carpark_item(
+                    cp_id, obs, meta, pred, anom, aux_lots, aux_cp_preds, include_explanation=False
+                )
+            )
 
         if sort_by == "occupancy_asc":
             items.sort(key=lambda r: (r["occupancy_rate"] is None, r["occupancy_rate"] or 0.0, r["carpark_number"]))
@@ -451,6 +493,7 @@ def handle_carpark_detail(serving: ContainerClient, carpark_id: str) -> tuple[in
     pointer, current_map = _load_current_state(serving)
     catalog = _load_catalog(serving)
     forecast_doc = _load_latest_forecast(serving)
+    aux_forecast_doc = _load_latest_aux_forecast(serving)
     anomalies = _load_sensor_anomalies(serving)
     lot_types_map = _load_lot_types(serving)
     obs = current_map.get(cp_id)
@@ -458,9 +501,21 @@ def handle_carpark_detail(serving: ContainerClient, carpark_id: str) -> tuple[in
     pred = (forecast_doc.get("predictions", {}) if forecast_doc else {}).get(cp_id)
     anom = anomalies.get(cp_id)
     aux_lots = lot_types_map.get(cp_id)
+    aux_preds_by_type = aux_forecast_doc.get("predictions_by_type", {}) if aux_forecast_doc else {}
+    aux_cp_preds = (
+        {
+            lt: aux_preds_by_type[lt][cp_id]
+            for lt in ("Y", "H")
+            if lt in aux_preds_by_type and cp_id in aux_preds_by_type[lt]
+        }
+        if aux_lots and aux_preds_by_type
+        else None
+    )
     if obs is None and meta is None:
         return 404, {"error": "carpark_not_found", "carpark_number": cp_id}
-    item = _build_carpark_item(cp_id, obs, meta, pred, anom, aux_lots, include_explanation=True)
+    item = _build_carpark_item(
+        cp_id, obs, meta, pred, anom, aux_lots, aux_cp_preds, include_explanation=True
+    )
     if anom:
         item["data_quality_detail"] = anom
     item["source_time_utc"] = pointer.get("source_time_utc") if pointer else None
@@ -554,9 +609,69 @@ def _prefetch_forecast_slots(serving: ContainerClient, slot_tags: list[str]) -> 
         _FORECAST_SLOT_CACHE[cache_key] = compact
 
 
-def handle_carpark_history(serving: ContainerClient, carpark_id: str, hours: int = 48) -> tuple[int, dict[str, Any]]:
+def handle_carpark_history(
+    serving: ContainerClient,
+    carpark_id: str,
+    hours: int = 48,
+    lot_type: str = "C",
+) -> tuple[int, dict[str, Any]]:
     cp_id = carpark_id.strip().upper()
+    lt = (lot_type or "C").strip().upper()
+    if lt not in ("C", "Y", "H"):
+        lt = "C"
     hours = max(1, min(168, hours))
+
+    if lt in ("Y", "H"):
+        aux_hist = _cached_json(serving, AUX_HISTORY_BLOB, ttl_seconds=60.0, cache_missing=True)
+        if not aux_hist or not isinstance(aux_hist.get("slots_by_type"), dict):
+            return 404, {"error": "aux_history_unavailable", "lot_type": lt}
+        slots = aux_hist["slots_by_type"].get(lt) or {}
+        latest_str = aux_hist.get("latest_slot_sgt")
+        if not latest_str or not slots:
+            return 404, {"error": "aux_history_empty", "lot_type": lt}
+        latest_dt = slot_floor_sgt(datetime.fromisoformat(latest_str))
+        series_aux: list[dict[str, Any]] = []
+        obs_pts = 0
+        for offset in range(hours - 1, -1, -1):
+            slot_dt = latest_dt - timedelta(hours=offset)
+            key = slot_dt.isoformat(timespec="seconds")
+            entry = slots.get(key, {}).get(cp_id)
+            if entry:
+                total, avail = int(entry[0]), int(entry[1])
+                occ = round(1.0 - (avail / total), 6) if total > 0 else None
+                obs_pts += 1
+                series_aux.append({
+                    "hour_slot_sgt": key,
+                    "total_lots": total,
+                    "lots_available": avail,
+                    "occupancy_rate": occ,
+                    "missing": False,
+                    "predicted_occupancy_rate": None,
+                    "predicted_available_lots": None,
+                })
+            else:
+                series_aux.append({
+                    "hour_slot_sgt": key,
+                    "total_lots": None,
+                    "lots_available": None,
+                    "occupancy_rate": None,
+                    "missing": True,
+                    "predicted_occupancy_rate": None,
+                    "predicted_available_lots": None,
+                })
+        if obs_pts == 0:
+            return 404, {"error": "carpark_history_not_found", "carpark_number": cp_id, "lot_type": lt}
+        return 200, {
+            "carpark_number": cp_id,
+            "lot_type": lt,
+            "hours_requested": hours,
+            "observed_hours": obs_pts,
+            "missing_hours": hours - obs_pts,
+            "latest_slot_sgt": latest_str,
+            "forecast_accuracy": {"paired_hours": 0, "mae_lots": None, "mae_pp": None},
+            "series": series_aux,
+        }
+
     history_doc = _cached_json(serving, HISTORY_BLOB, ttl_seconds=60.0)
     if not history_doc:
         return 404, {"error": "history_unavailable"}
@@ -873,6 +988,8 @@ def handle_summary(serving: ContainerClient, gold: ContainerClient) -> dict[str,
 def handle_model_health(serving: ContainerClient, models: ContainerClient) -> dict[str, Any]:
     bundle = load_active_model(models)
     drift = _cached_json(serving, DRIFT_REPORT_BLOB, ttl_seconds=30.0)
+    aux_summary = _cached_json(models, AUX_SUMMARY_BLOB, ttl_seconds=120.0, cache_missing=True)
+    aux_forecast = _load_latest_aux_forecast(serving)
     manifest = bundle["manifest"]
     active_model: dict[str, Any] = {
         "model_version": bundle["model_version"],
@@ -895,8 +1012,25 @@ def handle_model_health(serving: ContainerClient, models: ContainerClient) -> di
         "model_comparison": manifest.get("model_comparison"),
         "promotion_decision": manifest.get("promotion_decision"),
     }
+    aux_models_out: dict[str, Any] | None = None
+    if isinstance(aux_summary, dict) and isinstance(aux_summary.get("lot_types"), dict):
+        live_meta = (aux_forecast.get("meta_by_type") or {}) if isinstance(aux_forecast, dict) else {}
+        aux_models_out = {
+            "updated_at_utc": aux_summary.get("updated_at_utc"),
+            "run_uuid": aux_summary.get("run_uuid"),
+            "live_input_slot_sgt": aux_forecast.get("input_slot_sgt") if isinstance(aux_forecast, dict) else None,
+            "lot_types": {
+                lt: {
+                    **info,
+                    "live_scored_count": (live_meta.get(lt) or {}).get("scored_count"),
+                    "live_total_carparks": (live_meta.get(lt) or {}).get("total_carparks"),
+                }
+                for lt, info in aux_summary["lot_types"].items()
+            },
+        }
     return {
         "active_model": active_model,
+        "aux_models": aux_models_out,
         "drift_report": drift,
     }
 
@@ -909,10 +1043,27 @@ def handle_run_inference_batch(serving: ContainerClient, models: ContainerClient
     weather = _load_live_weather(serving, refresh=True)
     forecast_doc = score_feature_cache(fc, bundle, catalog=catalog, weather=weather)
     pub = publish_hourly_forecast_snapshot(serving, forecast_doc)
+
+    # Also score & publish Motorcycle ('Y') and Heavy Vehicle ('H') multi-horizon forecasts when available
+    aux_pub: dict[str, Any] = {"aux_forecast_publish_status": "skipped_unavailable"}
+    try:
+        aux_bundles = load_active_aux_models(models)
+        if aux_bundles:
+            aux_fc_raw = serving.get_blob_client(AUX_LATEST_FEATURES_BLOB).download_blob().readall()
+            aux_fc = json.loads(aux_fc_raw)
+            aux_forecast_doc = score_aux_feature_cache(
+                aux_fc, aux_bundles, catalog=catalog, weather=weather
+            )
+            aux_pub = publish_aux_forecast_snapshot(serving, aux_forecast_doc)
+    except Exception as exc:
+        aux_pub = {"aux_forecast_publish_status": f"skipped:{type(exc).__name__}"}
+
     _MEM_CACHE.pop(f"{serving.container_name}:{FORECAST_LATEST_BLOB}", None)
+    _MEM_CACHE.pop(f"{serving.container_name}:{AUX_FORECAST_LATEST_BLOB}", None)
     _RESP_CACHE.clear()
     return {
         **pub,
+        **aux_pub,
         "input_slot_sgt": forecast_doc.get("input_slot_sgt"),
         "target_slot_sgt": forecast_doc.get("target_slot_sgt"),
         "weather_context": forecast_doc.get("weather_context"),

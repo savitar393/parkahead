@@ -67,16 +67,26 @@ export function CarparkMap({
   const [searchFocused, setSearchFocused] = useState(false);
 
   const isCar = vehicle === "C";
-  const effectiveMode: "now" | "forecast" = isCar ? mode : "now";
+  const hasVehicleForecast = useMemo(
+    () =>
+      isCar ||
+      items.some(
+        (c) =>
+          c.forecast?.predicted_occupancy_rate !== null &&
+          c.forecast?.predicted_occupancy_rate !== undefined
+      ),
+    [isCar, items]
+  );
+  const effectiveMode: "now" | "forecast" = hasVehicleForecast ? mode : "now";
 
-  // Stop time-scrubber playback when switching to live-only Y/H vehicle lots
+  // Stop time-scrubber playback only when no forecast is available for the active vehicle type
   useEffect(() => {
-    if (!isCar && isPlaying) setIsPlaying(false);
-  }, [isCar, isPlaying]);
+    if (!hasVehicleForecast && isPlaying) setIsPlaying(false);
+  }, [hasVehicleForecast, isPlaying]);
 
   // Animated time-scrubber stepping Now -> +1h -> +2h -> +3h -> Now
   useEffect(() => {
-    if (!isPlaying || !isCar) return;
+    if (!isPlaying || !hasVehicleForecast) return;
     const steps: Array<{ mode: "now" | "forecast"; horizon: ForecastHorizon }> = [
       { mode: "now", horizon: 1 },
       ...supportedHorizons.map((h) => ({ mode: "forecast" as const, horizon: h })),
@@ -92,7 +102,7 @@ export function CarparkMap({
       }
     }, 1400);
     return () => window.clearInterval(timer);
-  }, [isPlaying, isCar, mode, horizon, supportedHorizons, onModeChange, onHorizonChange]);
+  }, [isPlaying, hasVehicleForecast, mode, horizon, supportedHorizons, onModeChange, onHorizonChange]);
 
   const mapSuggestions = useMemo(() => {
     const q = searchText.trim();
@@ -111,6 +121,7 @@ export function CarparkMap({
       minZoom: 11,
       maxZoom: 18,
       preferCanvas: true,
+      trackResize: false,
     });
     L.tileLayer("https://www.onemap.gov.sg/maps/tiles/Night/{z}/{x}/{y}.png", {
       attribution: '&copy; <a href="https://www.onemap.gov.sg/">OneMap</a> SLA Singapore',
@@ -125,18 +136,19 @@ export function CarparkMap({
     markersLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
 
-    // Smoothly keep Leaflet tiles & canvas heatmap synced frame-by-frame during sidebar collapse/expand
-    let rafId = 0;
+    // Batch resize notifications during sidebar motion and update once more at the final size.
+    let resizeTimer: number | undefined;
     const ro = new ResizeObserver(() => {
-      if (rafId) window.cancelAnimationFrame(rafId);
-      rafId = window.requestAnimationFrame(() => {
-        map.invalidateSize({ animate: false, pan: false });
-      });
+      if (resizeTimer !== undefined) return;
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = undefined;
+        map.invalidateSize({ animate: false, debounceMoveend: true });
+      }, 75);
     });
     ro.observe(containerRef.current);
 
     return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
+      window.clearTimeout(resizeTimer);
       ro.disconnect();
       map.remove();
       mapRef.current = null;
@@ -248,9 +260,50 @@ export function CarparkMap({
   useEffect(() => {
     const map = mapRef.current;
     const canvas = heatCanvasRef.current;
-    if (!map || !canvas) return;
+    if (!map || !canvas || mapView !== "heatmap") return;
+
+    const points = items.flatMap(cp => {
+      if (cp.lat === null || cp.lon === null || (isCar && cp.data_quality_flag === "constant_full")) return [];
+      const freeRate = effectiveMode === "forecast"
+        ? forecastAvailabilityRate(cp, horizon)
+        : vehicleLotView(cp, vehicle)?.availability_rate ?? null;
+      if (freeRate === null) return [];
+      const pressure = 1 - freeRate;
+      return [{ position: L.latLng(cp.lat, cp.lon), band: pressure >= 0.8 ? 0 : pressure >= 0.5 ? 1 : 2 }];
+    });
+    let sprites: HTMLCanvasElement[] = [];
+    let spriteRadius = 0;
+    let spriteDpr = 0;
+    let drawFrame = 0;
+
+    function getSprites(radius: number, dpr: number) {
+      if (radius === spriteRadius && dpr === spriteDpr) return sprites;
+      spriteRadius = radius;
+      spriteDpr = dpr;
+      const colors = [
+        ["251, 113, 133", 0.52, 0.22],
+        ["251, 191, 36", 0.42, 0.16],
+        ["74, 222, 128", 0.28, 0.10],
+      ] as const;
+      sprites = colors.map(([rgb, center, middle]) => {
+        const image = document.createElement("canvas");
+        image.width = image.height = Math.ceil(radius * 2 * dpr);
+        const ctx = image.getContext("2d");
+        if (!ctx) return image;
+        const half = image.width / 2;
+        const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+        grad.addColorStop(0, `rgba(${rgb}, ${center})`);
+        grad.addColorStop(0.55, `rgba(${rgb}, ${middle})`);
+        grad.addColorStop(1, `rgba(${rgb}, 0)`);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, image.width, image.height);
+        return image;
+      });
+      return sprites;
+    }
 
     const drawHeatmap = () => {
+      drawFrame = 0;
       const size = map.getSize();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       if (canvas.width !== Math.round(size.x * dpr) || canvas.height !== Math.round(size.y * dpr)) {
@@ -262,23 +315,13 @@ export function CarparkMap({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, size.x, size.y);
 
-      if (mapView !== "heatmap") return;
-
       const zoom = map.getZoom();
       const radiusPx = Math.max(16, Math.min(46, (zoom - 9.5) * 7.5));
+      const images = getSprites(radiusPx, dpr);
       ctx.globalCompositeOperation = "lighter";
 
-      for (const cp of items) {
-        if (cp.lat === null || cp.lon === null) continue;
-        if (isCar && cp.data_quality_flag === "constant_full") continue;
-        const vView = vehicleLotView(cp, vehicle);
-        const freeRate =
-          effectiveMode === "forecast"
-            ? forecastAvailabilityRate(cp, horizon)
-            : vView?.availability_rate ?? null;
-        if (freeRate === null) continue;
-
-        const pt = map.latLngToContainerPoint([cp.lat, cp.lon]);
+      for (const { position, band } of points) {
+        const pt = map.latLngToContainerPoint(position);
         if (
           pt.x < -radiusPx ||
           pt.y < -radiusPx ||
@@ -288,32 +331,18 @@ export function CarparkMap({
           continue;
         }
 
-        const pressure = Math.max(0, Math.min(1, 1 - freeRate));
-        const grad = ctx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, radiusPx);
-        if (pressure >= 0.8) {
-          grad.addColorStop(0, "rgba(251, 113, 133, 0.52)");
-          grad.addColorStop(0.55, "rgba(251, 113, 133, 0.22)");
-          grad.addColorStop(1, "rgba(251, 113, 133, 0)");
-        } else if (pressure >= 0.5) {
-          grad.addColorStop(0, "rgba(251, 191, 36, 0.42)");
-          grad.addColorStop(0.55, "rgba(251, 191, 36, 0.16)");
-          grad.addColorStop(1, "rgba(251, 191, 36, 0)");
-        } else {
-          grad.addColorStop(0, "rgba(74, 222, 128, 0.28)");
-          grad.addColorStop(0.55, "rgba(74, 222, 128, 0.10)");
-          grad.addColorStop(1, "rgba(74, 222, 128, 0)");
-        }
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, radiusPx, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.drawImage(images[band], pt.x - radiusPx, pt.y - radiusPx, radiusPx * 2, radiusPx * 2);
       }
     };
 
-    drawHeatmap();
-    map.on("move zoom resize viewreset", drawHeatmap);
+    const scheduleHeatmap = () => {
+      if (!drawFrame) drawFrame = window.requestAnimationFrame(drawHeatmap);
+    };
+    scheduleHeatmap();
+    map.on("move zoom resize viewreset", scheduleHeatmap);
     return () => {
-      map.off("move zoom resize viewreset", drawHeatmap);
+      window.cancelAnimationFrame(drawFrame);
+      map.off("move zoom resize viewreset", scheduleHeatmap);
     };
   }, [items, mapView, effectiveMode, horizon, vehicle, isCar]);
 
@@ -338,8 +367,8 @@ export function CarparkMap({
         effectiveMode === "forecast"
           ? forecastAvailabilityRate(cp, horizon)
           : vView?.availability_rate ?? null;
-      const predLots = isCar ? forecastAvailableLots(cp, horizon) : null;
-      const band = isCar ? forecastConfidenceBand(cp, horizon) : null;
+      const predLots = forecastAvailableLots(cp, horizon);
+      const band = forecastConfidenceBand(cp, horizon);
       const tier = availabilityTier(rate);
       const fill = isStuck ? "#94A3B8" : tierColor(tier);
       const stroke = isSelected
@@ -378,7 +407,7 @@ export function CarparkMap({
         `<div style="font-family:Inter,sans-serif;font-size:12px">
           <strong>${cp.carpark_number}</strong> · ${cp.address ?? "HDB Car Park"}<br/>
           <span style="color:${effectiveMode === "forecast" ? "#A78BFA" : "#BEF264"}">${
-            effectiveMode === "forecast" ? `+${horizon}h Forecast` : `${vehicleTag} Live`
+            effectiveMode === "forecast" ? `${vehicleTag} +${horizon}h Forecast` : `${vehicleTag} Live`
           }:</span> ${lotsText} (${pctText})${warnLine}
         </div>`,
         { direction: "top", sticky: true }
@@ -530,7 +559,7 @@ export function CarparkMap({
             >
               Now
             </button>
-            {isCar &&
+            {hasVehicleForecast &&
               supportedHorizons.map((h) => (
                 <button
                   key={h}
@@ -547,7 +576,7 @@ export function CarparkMap({
                   +{h}h
                 </button>
               ))}
-            {isCar && (
+            {hasVehicleForecast && (
               <button
                 type="button"
                 className={`seg-btn map-play-btn ${isPlaying ? "active-now" : ""}`}
@@ -598,7 +627,9 @@ export function CarparkMap({
         )}
         {!isCar && (
           <span className="legend-item" style={{ color: "#BEF264" }}>
-            {vehicle === "Y" ? "Motorcycle (Y) live lots" : "Heavy Vehicle (H) live lots"}
+            {vehicle === "Y"
+              ? hasVehicleForecast ? "Motorcycle (Y) · LightGBM" : "Motorcycle (Y) live lots"
+              : hasVehicleForecast ? "Heavy (H) · LightGBM" : "Heavy Vehicle (H) live lots"}
           </span>
         )}
         {showTraffic && (

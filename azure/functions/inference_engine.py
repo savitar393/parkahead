@@ -39,11 +39,16 @@ FALLBACK_CANDIDATE_MANIFEST = (
     "registry/hdb-hourly-hgb/candidates/5837c9ec-2434-4c03-bdc0-1a8a74a5f163/manifest.json"
 )
 FORECAST_LATEST_BLOB = "forecasts/latest.json"
+AUX_FORECAST_LATEST_BLOB = "forecasts/aux_latest.json"
+AUX_ACTIVE_PREFIX = "active_aux"
+AUX_SUMMARY_BLOB = "active_aux/summary.json"
+AUX_LOT_TYPES = ("Y", "H")
 
 _ENRICHMENT_SET = set(ENRICHMENT_FEATURES) | set(SPATIAL_V3_FEATURES)
 _SPATIAL_SET = set(SPATIAL_V3_FEATURES)
 _LOCK = threading.Lock()
 _CACHED_MODEL: dict[str, Any] = {}
+_CACHED_AUX_MODELS: dict[str, dict[str, Any]] = {}
 
 
 def _strip_models_prefix(path: str) -> str:
@@ -491,4 +496,178 @@ def publish_hourly_forecast_snapshot(
         "model_version": forecast_doc["model_version"],
         "supported_horizons_hours": forecast_doc.get("supported_horizons_hours", [1]),
         "has_confidence_bands": forecast_doc.get("has_confidence_bands", False),
+    }
+
+
+def _normalize_aux_model_key(raw_key: str) -> str:
+    if raw_key == "h2":
+        return "h2_point"
+    if raw_key == "h3":
+        return "h3_point"
+    return raw_key
+
+
+def load_active_aux_models(models_container: ContainerClient) -> dict[str, dict[str, Any]]:
+    """Load ETag-cached Motorcycle ('Y') and Heavy Vehicle ('H') model bundles from `models/active_aux/`."""
+    from azure.core.exceptions import ResourceNotFoundError
+
+    bundles: dict[str, dict[str, Any]] = {}
+    for lt in AUX_LOT_TYPES:
+        manifest_blob_name = f"{AUX_ACTIVE_PREFIX}/{lt}/manifest.json"
+        try:
+            props = models_container.get_blob_client(manifest_blob_name).get_blob_properties()
+        except ResourceNotFoundError:
+            continue
+
+        etag = props.etag
+        with _LOCK:
+            cached = _CACHED_AUX_MODELS.get(lt)
+            if cached and cached.get("etag") == etag:
+                bundles[lt] = cached
+                continue
+
+        manifest_raw = models_container.get_blob_client(manifest_blob_name).download_blob().readall()
+        manifest = json.loads(manifest_raw)
+        model_blob = _strip_models_prefix(manifest.get("model_blob") or f"{AUX_ACTIVE_PREFIX}/{lt}/model.txt")
+        model_bytes = models_container.get_blob_client(model_blob).download_blob().readall()
+        expected_sha = manifest.get("model_sha256")
+        if expected_sha and sha256(model_bytes).hexdigest() != expected_sha:
+            raise ValueError(f"Auxiliary model SHA-256 mismatch for {model_blob}")
+
+        model_format, estimator = _load_estimator(model_bytes, manifest.get("model_format", "lightgbm_txt"), model_blob)
+        aux_estimators: dict[str, Any] = {}
+        for raw_key, aux_meta in (manifest.get("auxiliary_models") or {}).items():
+            aux_path = aux_meta.get("blob") if isinstance(aux_meta, dict) else aux_meta
+            if not aux_path:
+                continue
+            aux_blob = _strip_models_prefix(str(aux_path))
+            try:
+                aux_bytes = models_container.get_blob_client(aux_blob).download_blob().readall()
+                _, aux_est = _load_estimator(aux_bytes, "lightgbm_txt", aux_blob)
+                aux_estimators[_normalize_aux_model_key(raw_key)] = aux_est
+            except ResourceNotFoundError:
+                continue
+
+        supported_horizons = [1]
+        if "h2_point" in aux_estimators:
+            supported_horizons.append(2)
+        if "h3_point" in aux_estimators:
+            supported_horizons.append(3)
+
+        bundle = {
+            "lot_type": lt,
+            "manifest_blob": manifest_blob_name,
+            "etag": etag,
+            "manifest": manifest,
+            "model_blob": model_blob,
+            "model_format": model_format,
+            "model_type": manifest.get("model_type", "LightGBM"),
+            "model_version": str(manifest.get("model_version", f"aux-{lt.lower()}")),
+            "estimator": estimator,
+            "auxiliary_estimators": aux_estimators,
+            "supported_horizons_hours": supported_horizons,
+            "features": list(manifest.get("features") or []),
+            "cohort": set(manifest.get("cohort") or []),
+            "loaded_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        with _LOCK:
+            _CACHED_AUX_MODELS[lt] = bundle
+        bundles[lt] = bundle
+    return bundles
+
+
+def score_aux_feature_cache(
+    aux_fc_doc: dict[str, Any],
+    aux_bundles: dict[str, dict[str, Any]],
+    *,
+    catalog: dict[str, dict[str, Any]] | None = None,
+    weather: dict[str, Any] | None = None,
+    now_utc: datetime | None = None,
+) -> dict[str, Any]:
+    """Score Motorcycle ('Y') and Heavy Vehicle ('H') carparks from `feature_cache/aux_latest.json`."""
+    now = now_utc or datetime.now(timezone.utc)
+    carparks_by_type = aux_fc_doc.get("carparks_by_type") or {}
+    predictions_by_type: dict[str, dict[str, Any]] = {}
+    meta_by_type: dict[str, dict[str, Any]] = {}
+
+    for lt, bundle in aux_bundles.items():
+        cp_feats = carparks_by_type.get(lt) or {}
+        if not cp_feats:
+            continue
+        cohort = set(bundle.get("cohort") or ())
+        dynamic_feats: dict[str, dict[str, Any]] = {}
+        static_entries: dict[str, dict[str, Any]] = {}
+        for cp, feat in cp_feats.items():
+            std24 = feat.get("rolling_std_24h")
+            is_dynamic_live = std24 is not None and float(std24) >= 0.005
+            if cp in cohort or is_dynamic_live or not cohort:
+                dynamic_feats[cp] = feat
+            else:
+                static_entries[cp] = {
+                    "carpark_number": cp,
+                    "eligibility": "static_season_counter",
+                    "in_trained_cohort": False,
+                    "current_occupancy_rate": feat.get("occupancy_rate"),
+                    "current_lots_available": feat.get("lots_available"),
+                    "total_lots": feat.get("total_lots"),
+                    "predicted_occupancy_rate": None,
+                    "estimated_available_lots": None,
+                }
+
+        single_fc = {
+            "input_slot_sgt": aux_fc_doc.get("input_slot_sgt"),
+            "input_slot_utc": aux_fc_doc.get("input_slot_utc"),
+            "target_slot_sgt": aux_fc_doc.get("target_slot_sgt"),
+            "target_slot_utc": aux_fc_doc.get("target_slot_utc"),
+            "carparks": dynamic_feats,
+        }
+        scored = score_feature_cache(
+            single_fc,
+            bundle,
+            catalog=catalog,
+            weather=weather,
+            now_utc=now,
+        )
+        merged_preds = {**static_entries, **(scored.get("predictions") or {})}
+        predictions_by_type[lt] = merged_preds
+        meta_by_type[lt] = {
+            "model_version": scored.get("model_version"),
+            "model_type": scored.get("model_type"),
+            "scored_count": scored.get("scored_count", 0),
+            "cohort_scored_count": scored.get("cohort_scored_count", 0),
+            "static_season_count": len(static_entries),
+            "total_carparks": len(merged_preds),
+            "supported_horizons_hours": scored.get("supported_horizons_hours", [1]),
+            "has_confidence_bands": scored.get("has_confidence_bands", False),
+        }
+
+    return {
+        "schema_version": 1,
+        "issued_at_utc": now.isoformat(timespec="seconds"),
+        "input_slot_sgt": aux_fc_doc.get("input_slot_sgt"),
+        "input_slot_utc": aux_fc_doc.get("input_slot_utc"),
+        "target_slot_sgt": aux_fc_doc.get("target_slot_sgt"),
+        "target_slot_utc": aux_fc_doc.get("target_slot_utc"),
+        "meta_by_type": meta_by_type,
+        "predictions_by_type": predictions_by_type,
+    }
+
+
+def publish_aux_forecast_snapshot(
+    serving_container: ContainerClient,
+    aux_forecast_doc: dict[str, Any],
+) -> dict[str, Any]:
+    """Persist scored Motorcycle ('Y') and Heavy ('H') forecasts to `serving/forecasts/aux_latest.json`."""
+    from azure.storage.blob import ContentSettings
+
+    payload = json.dumps(aux_forecast_doc, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    serving_container.get_blob_client(AUX_FORECAST_LATEST_BLOB).upload_blob(
+        payload,
+        overwrite=True,
+        content_settings=ContentSettings(content_type="application/json"),
+        metadata={"sha256": sha256(payload).hexdigest()},
+    )
+    return {
+        "aux_forecast_publish_status": "published",
+        "aux_meta_by_type": aux_forecast_doc.get("meta_by_type", {}),
     }

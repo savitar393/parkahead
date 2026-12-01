@@ -1,6 +1,8 @@
 :root {
   color-scheme: dark;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --sidebar-duration: 380ms;
+  --sidebar-easing: cubic-bezier(0.38, 0, 0.22, 1);
 
   /* Primary Urban Mobility Palette (Opsi C — Midnight Navy & Electric Lime) */
   --bg: #0b1120;
@@ -122,6 +124,9 @@ a:focus-visible {
 
 /* ==================== APP SHELL ==================== */
 .pa-shell {
+  --rail-open: 224px;
+  --rail-closed: 64px;
+  --rail-travel: calc(var(--rail-open) - var(--rail-closed));
   display: flex;
   height: 100%;
   overflow: hidden;
@@ -130,26 +135,56 @@ a:focus-visible {
 
 .pa-rail {
   position: relative;
-  width: 224px;
+  width: var(--rail-open);
   flex-shrink: 0;
-  background: var(--surface);
-  border-right: 1px solid var(--border);
-  overflow: visible;
   z-index: 660;
-  transition: width 240ms var(--ease-out);
+  transition: width var(--sidebar-duration) step-end;
 }
 
 .pa-rail.collapsed {
-  width: 64px;
+  width: var(--rail-closed);
+  transition-timing-function: step-start;
+}
+
+/* The track slides over the workspace. Flex reserves space only once per toggle. */
+.pa-rail-track {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--rail-open);
+  will-change: transform;
+  transition: transform var(--sidebar-duration) var(--sidebar-easing);
+}
+
+.pa-rail.collapsed .pa-rail-track {
+  transform: translateX(calc(-1 * var(--rail-travel)));
+}
+
+.pa-rail-clip {
+  height: 100%;
+  contain: layout paint;
+  overflow: clip;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
 }
 
 .pa-rail-inner {
+  width: calc(var(--rail-open) - 1px);
   height: 100%;
   padding: 14px 12px;
   display: flex;
   flex-direction: column;
   gap: 14px;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  will-change: transform;
+  transition: transform var(--sidebar-duration) var(--sidebar-easing),
+    width var(--sidebar-duration) var(--sidebar-easing);
+}
+
+.pa-rail.collapsed .pa-rail-inner {
+  width: calc(var(--rail-closed) - 1px);
+  transform: translateX(var(--rail-travel));
 }
 
 /* Simple, card-free border-edge arrow handle anchored steadily at vertical center */
@@ -173,6 +208,14 @@ a:focus-visible {
   background: var(--surface-elevated);
   border-color: var(--border-strong);
   color: var(--accent);
+}
+
+.pa-edge-toggle svg {
+  transition: transform var(--sidebar-duration) var(--sidebar-easing);
+}
+
+.pa-edge-toggle[aria-expanded="false"] svg {
+  transform: rotate(180deg);
 }
 
 .pa-edge-toggle-left {
@@ -209,11 +252,10 @@ a:focus-visible {
   white-space: nowrap;
   max-width: 150px;
   opacity: 1;
-  transition: opacity 160ms ease, max-width 240ms var(--ease-out);
+  transition: opacity 160ms ease;
 }
 
 .pa-rail.collapsed .pa-brand-text {
-  max-width: 0;
   opacity: 0;
   pointer-events: none;
 }
@@ -282,12 +324,11 @@ a:focus-visible {
   white-space: nowrap;
   max-width: 140px;
   opacity: 1;
-  transition: opacity 160ms ease, max-width 220ms var(--ease-out);
+  transition: opacity 160ms ease;
 }
 
 .pa-rail.collapsed .pa-nav-label,
 .pa-rail.collapsed .pa-rail-fade {
-  max-width: 0;
   opacity: 0;
 }
 
@@ -373,11 +414,11 @@ a:focus-visible {
   flex-direction: column;
   gap: 4px;
   overflow: hidden;
+  transition: padding var(--sidebar-duration) var(--sidebar-easing);
 }
 
 .pa-rail.collapsed .pa-freshness-box {
-  padding: 8px 6px;
-  gap: 0;
+  padding: 8px 3px;
 }
 
 .pa-status-left {
@@ -388,29 +429,29 @@ a:focus-visible {
   min-width: 0;
 }
 
-.pa-rail.collapsed .pa-status-row {
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-}
-
 .pa-rail.collapsed .pa-status-left {
   gap: 0;
 }
 
 .pa-freshness-extra {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  overflow: hidden;
+  transition: grid-template-rows var(--sidebar-duration) var(--sidebar-easing), opacity 160ms ease;
+}
+
+.pa-freshness-details {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  max-height: 90px;
-  opacity: 1;
+  min-height: 0;
+  width: calc(var(--rail-open) - 47px);
   overflow: hidden;
-  transition: max-height 220ms var(--ease-out), opacity 150ms ease;
 }
 
 .pa-rail.collapsed .pa-freshness-extra {
-  white-space: nowrap;
-  max-height: 0;
+  grid-template-rows: 0fr;
   opacity: 0;
 }
 
@@ -422,6 +463,7 @@ a:focus-visible {
   border-radius: 6px;
   display: grid;
   place-items: center;
+  flex-shrink: 0;
   transition: background 150ms ease, color 150ms ease;
 }
 
@@ -623,6 +665,8 @@ a:focus-visible {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
   padding: 24px 28px 40px;
 }
 
@@ -867,6 +911,7 @@ a:focus-visible {
 
 /* ==================== EXPLORE (MAP + SMART RECOMMENDATIONS) ==================== */
 .explore-shell {
+  --results-width: 384px;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -1189,43 +1234,48 @@ a:focus-visible {
 
 /* Explore Results & Recommendation Panel (Shrinkable, fixed-width inner drawer) */
 .results-panel-wrap {
-  position: relative;
-  display: flex;
-  flex-shrink: 0;
-  min-height: 0;
+  position: absolute;
+  inset: 0 var(--detail-width, 0px) 0 auto;
+  width: var(--results-width);
   z-index: 650;
+  pointer-events: none;
+}
+
+.results-panel-track {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: var(--results-width);
+  will-change: transform;
+  transition: transform var(--sidebar-duration) var(--sidebar-easing);
+}
+
+.results-panel-wrap.collapsed .results-panel-track {
+  transform: translateX(100%);
 }
 
 .results-panel {
-  width: 384px;
+  height: 100%;
   background: var(--surface);
   border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   min-height: 0;
-  overflow: hidden;
-  transition: width 240ms var(--ease-out), border-color 200ms ease;
+  pointer-events: auto;
 }
 
-.results-panel-inner {
-  width: 384px;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
+.results-panel-track > .pa-edge-toggle {
+  pointer-events: auto;
 }
 
-.explore-shell.has-detail .results-panel:not(.collapsed) {
-  width: 344px;
+.explore-shell.has-detail {
+  --results-width: 344px;
+  --detail-width: 395px;
 }
 
-.explore-shell.has-detail .results-panel-inner {
-  width: 344px;
-}
-
-.results-panel.collapsed {
-  width: 0;
-  border-left-color: transparent;
+.results-panel-wrap.collapsed .results-panel {
+  pointer-events: none;
+  visibility: hidden;
+  transition: visibility 0s var(--sidebar-duration);
 }
 
 .results-header {
@@ -1271,11 +1321,20 @@ a:focus-visible {
 
 .results-list {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: auto;
+  scrollbar-color: #496081 var(--surface);
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.results-list > .park-card {
+  flex-shrink: 0;
 }
 
 .park-card {
@@ -1344,11 +1403,15 @@ a:focus-visible {
 
 /* ==================== CAR PARK DETAIL DRAWER ==================== */
 .detail-drawer {
-  width: 395px;
+  position: relative;
+  z-index: 655;
+  width: var(--detail-width);
   flex-shrink: 0;
   background: var(--surface);
   border-left: 1px solid var(--border);
   overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
   padding: 16px;
   display: flex;
   flex-direction: column;
@@ -1521,6 +1584,62 @@ a:focus-visible {
   display: none;
 }
 
+@media (min-width: 901px) {
+  /* Both panels slide over a fixed Leaflet viewport in Explore. */
+  .pa-shell.explore-active {
+    --map-nav-inset: var(--rail-travel);
+  }
+
+  .pa-shell.explore-active:has(> .pa-rail.collapsed) {
+    --map-nav-inset: 0px;
+  }
+
+  .pa-shell.explore-active > .pa-rail {
+    width: 0;
+    transition: none;
+  }
+
+  .pa-shell.explore-active > .pa-main {
+    margin-left: var(--rail-closed);
+  }
+
+  .explore-active .pa-alert-strip {
+    padding-left: calc(16px + var(--map-nav-inset));
+  }
+
+  .explore-shell {
+    --map-results-inset: var(--results-width);
+  }
+
+  .explore-shell:has(.results-panel-wrap.collapsed) {
+    --map-results-inset: 0px;
+  }
+
+  .map-top-bar {
+    left: calc(54px + var(--rail-travel));
+    right: calc(12px + var(--results-width));
+  }
+
+  .map-stage .leaflet-top.leaflet-left,
+  .map-legend {
+    transform: translateX(var(--map-nav-inset));
+    transition: transform var(--sidebar-duration) var(--sidebar-easing);
+  }
+
+  .map-stage .leaflet-bottom.leaflet-right {
+    transform: translateX(calc(-1 * var(--map-results-inset)));
+    transition: transform var(--sidebar-duration) var(--sidebar-easing);
+  }
+}
+
+/* With a detail drawer on a narrow desktop, reclaim toolbar room as panels close. */
+@media (min-width: 901px) and (max-width: 1180px) {
+  .explore-shell.has-detail .map-top-bar {
+    left: calc(54px + var(--map-nav-inset));
+    right: calc(12px + var(--map-results-inset));
+  }
+}
+
 @media (max-width: 900px) {
   .pa-rail {
     display: none;
@@ -1567,6 +1686,7 @@ a:focus-visible {
   .explore-shell.has-detail {
     flex-direction: column;
     overflow-y: auto;
+    overscroll-behavior-y: contain;
   }
 
   .explore-map-wrap {
@@ -1576,17 +1696,32 @@ a:focus-visible {
   }
 
   .results-panel-wrap {
+    position: relative;
+    inset: auto;
+    flex-shrink: 0;
     width: 100%;
   }
 
-  .results-panel,
-  .results-panel-inner,
-  .explore-shell.has-detail .results-panel:not(.collapsed),
-  .explore-shell.has-detail .results-panel-inner,
-  .results-panel.collapsed {
+  .results-panel-track,
+  .results-panel-wrap.collapsed .results-panel-track {
+    position: static;
     width: 100%;
+    transform: none;
+    will-change: auto;
+    transition: none;
+  }
+
+  .results-panel,
+  .results-panel-wrap.collapsed .results-panel {
+    height: auto;
     border-left: none;
     border-top: 1px solid var(--border);
+    visibility: visible;
+    pointer-events: auto;
+    transition: none;
+  }
+
+  .results-list {
     overflow: visible;
   }
 
@@ -1639,16 +1774,6 @@ a:focus-visible {
     background: var(--accent-dim);
     font-weight: 600;
   }
-}
-
-.visit-example {
-  align-self: flex-start;
-  background: none;
-  border: 0;
-  color: var(--accent);
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
 .visit-plan { border-top: 1px solid var(--border); padding-top: 16px; }
@@ -1780,5 +1905,11 @@ a:focus-visible {
   * {
     transition: none !important;
     animation: none !important;
+  }
+
+  .pa-rail-track,
+  .pa-rail-inner,
+  .results-panel-track {
+    will-change: auto;
   }
 }

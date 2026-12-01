@@ -36,6 +36,7 @@ import {
   type ForecastHorizon,
   type ForecastMeta,
   type HistoryResponse,
+  type VehicleLotType,
   type WeatherSnapshot,
 } from "../api";
 import {
@@ -52,6 +53,7 @@ import {
   googleMapsDirectionsUrl,
   horizonForecast,
   parkingConfidenceVerdict,
+  projectCarparkForVehicle,
   recommendedHorizonForEta,
   tierColor,
   tierLabel,
@@ -61,6 +63,7 @@ import { estimateHdbFee, estimateOvernightHdbFee } from "../utils/fees";
 
 interface Props {
   carpark: CarparkItem;
+  vehicle?: VehicleLotType;
   forecastMeta: ForecastMeta | null;
   sourceTimeUtc: string | null;
   weather: WeatherSnapshot | null;
@@ -78,6 +81,7 @@ interface Props {
 
 export function CarparkDetail({
   carpark,
+  vehicle = "C",
   forecastMeta,
   sourceTimeUtc,
   weather,
@@ -104,14 +108,16 @@ export function CarparkDetail({
   const [feeStay, setFeeStay] = useState<"1h" | "2h" | "3h" | "overnight">("2h");
 
   // Merge full detail payload (includes TreeSHAP explanation & data_quality_detail) with list item
-  const activeCp = detailData && detailData.carpark_number === carpark.carpark_number ? detailData : carpark;
+  const rawActiveCp =
+    detailData && detailData.carpark_number === carpark.carpark_number ? detailData : carpark;
+  const activeCp = projectCarparkForVehicle(rawActiveCp, vehicle) ?? rawActiveCp;
 
   useEffect(() => {
     const ctrl = new AbortController();
     setLoading(true);
     Promise.allSettled([
       api.carparkDetail(carpark.carpark_number, ctrl.signal),
-      api.history(carpark.carpark_number, historyHours, ctrl.signal),
+      api.history(carpark.carpark_number, historyHours, ctrl.signal, vehicle),
       api.alternatives(carpark.carpark_number, 1200, ctrl.signal),
     ]).then(([detRes, histRes, altRes]) => {
       if (ctrl.signal.aborted) return;
@@ -121,7 +127,7 @@ export function CarparkDetail({
       setLoading(false);
     });
     return () => ctrl.abort();
-  }, [carpark.carpark_number, historyHours]);
+  }, [carpark.carpark_number, historyHours, vehicle]);
 
   // Compute road-network driving ETA automatically when an origin anchor is active
   useEffect(() => {
@@ -252,6 +258,11 @@ export function CarparkDetail({
             <h2 className="num" style={{ fontSize: 19, fontWeight: 800 }}>
               {activeCp.carpark_number}
             </h2>
+            {vehicle !== "C" && (
+              <span className="pill pill-lime">
+                {vehicle === "Y" ? "Motorcycle (Y)" : "Heavy (H)"}
+              </span>
+            )}
             <span
               className={`pill ${
                 curTier === "high" ? "pill-high" : curTier === "moderate" ? "pill-mod" : "pill-low"

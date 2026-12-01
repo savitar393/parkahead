@@ -20,6 +20,9 @@ SGT = timezone(timedelta(hours=8))
 HISTORY_WINDOW_HOURS = 169  # Current hour + 168h exact weekly lag
 HISTORY_BLOB = "feature_cache/hourly_window_169h.json.gz"
 LATEST_FEATURES_BLOB = "feature_cache/latest.json"
+AUX_LOT_TYPES = ("Y", "H")
+AUX_HISTORY_BLOB = "feature_cache/aux_hourly_window_169h.json.gz"
+AUX_LATEST_FEATURES_BLOB = "feature_cache/aux_latest.json"
 
 DEFAULT_FEATURES = [
     "occupancy_rate",
@@ -362,3 +365,137 @@ def update_feature_cache(
         }
 
     raise RuntimeError("Feature cache hourly window changed repeatedly; retry queue message.")
+
+
+def load_aux_hourly_window(
+    serving: ContainerClient,
+) -> tuple[dict[str, dict[str, dict[str, list[Any]]]], str | None]:
+    """Load the compressed 169-hour rolling window for Motorcycle ('Y') and Heavy ('H') lots."""
+    from azure.core.exceptions import ResourceNotFoundError
+
+    blob = serving.get_blob_client(AUX_HISTORY_BLOB)
+    try:
+        download = blob.download_blob()
+        raw = download.readall()
+        etag = download.properties.etag
+    except ResourceNotFoundError:
+        return {lt: {} for lt in AUX_LOT_TYPES}, None
+    try:
+        raw = gzip.decompress(raw)
+    except OSError:
+        pass
+    doc = json.loads(raw)
+    slots_by_type = doc.get("slots_by_type") or {}
+    return {lt: dict(slots_by_type.get(lt) or {}) for lt in AUX_LOT_TYPES}, etag
+
+
+def update_aux_feature_cache(
+    serving: ContainerClient,
+    aux_lots: dict[str, dict[str, dict[str, Any]]],
+    source_time_utc: str,
+) -> dict[str, Any]:
+    """Merge live Motorcycle ('Y') and Heavy ('H') lot observations into their 169h sidecar cache."""
+    from azure.core import MatchConditions
+    from azure.core.exceptions import ResourceExistsError, ResourceModifiedError
+    from azure.storage.blob import ContentSettings
+
+    gzip_ct = ContentSettings(content_type="application/gzip")
+    plain_json = ContentSettings(content_type="application/json")
+    if not aux_lots:
+        return {"aux_feature_cache_status": "skipped_empty"}
+
+    source_dt = datetime.fromisoformat(source_time_utc)
+    slot_dt = slot_floor_sgt(source_dt)
+    skey = slot_dt.isoformat(timespec="seconds")
+
+    history_blob = serving.get_blob_client(AUX_HISTORY_BLOB)
+    for _ in range(4):
+        slots_by_type, etag = load_aux_hourly_window(serving)
+        for cp, by_lt in aux_lots.items():
+            for lt in AUX_LOT_TYPES:
+                rec = by_lt.get(lt)
+                if not rec:
+                    continue
+                slot_bucket = dict(slots_by_type[lt].get(skey, {}))
+                ev_time = str(rec.get("event_time_utc") or source_time_utc)
+                prev = slot_bucket.get(cp)
+                if prev is None or (len(prev) > 2 and ev_time >= str(prev[2])):
+                    slot_bucket[cp] = [int(rec["total_lots"]), int(rec["lots_available"]), ev_time]
+                slots_by_type[lt][skey] = slot_bucket
+
+        all_slot_dts = [
+            datetime.fromisoformat(k).astimezone(SGT)
+            for lt in AUX_LOT_TYPES
+            for k in slots_by_type[lt]
+        ]
+        if not all_slot_dts:
+            return {"aux_feature_cache_status": "skipped_empty"}
+        latest_dt = max(all_slot_dts)
+        for lt in AUX_LOT_TYPES:
+            slots_by_type[lt] = prune_window(slots_by_type[lt], latest_dt)
+
+        now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        history_payload = gzip.compress(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "updated_at_utc": now_iso,
+                    "latest_slot_sgt": latest_dt.isoformat(timespec="seconds"),
+                    "lot_types": list(AUX_LOT_TYPES),
+                    "slots_by_type": slots_by_type,
+                },
+                separators=(",", ":"),
+                sort_keys=True,
+            ).encode("utf-8"),
+            compresslevel=6,
+        )
+        try:
+            if etag is None:
+                history_blob.upload_blob(history_payload, overwrite=False, content_settings=gzip_ct)
+            else:
+                history_blob.upload_blob(
+                    history_payload,
+                    overwrite=True,
+                    etag=etag,
+                    match_condition=MatchConditions.IfNotModified,
+                    content_settings=gzip_ct,
+                )
+        except (ResourceExistsError, ResourceModifiedError):
+            continue
+
+        carparks_by_type: dict[str, dict[str, dict[str, Any]]] = {}
+        counts_by_type: dict[str, dict[str, int]] = {}
+        for lt in AUX_LOT_TYPES:
+            feats = compute_features_for_slot(latest_dt, slots_by_type[lt])
+            carparks_by_type[lt] = feats
+            counts_by_type[lt] = {
+                "observed": len(feats),
+                "eligible": sum(1 for f in feats.values() if f.get("feature_complete")),
+                "window_hours": len(slots_by_type[lt]),
+            }
+
+        latest_doc = {
+            "schema_version": 1,
+            "updated_at_utc": now_iso,
+            "input_slot_sgt": latest_dt.isoformat(timespec="seconds"),
+            "input_slot_utc": latest_dt.astimezone(timezone.utc).isoformat(timespec="seconds"),
+            "target_slot_sgt": (latest_dt + timedelta(hours=1)).isoformat(timespec="seconds"),
+            "target_slot_utc": (latest_dt + timedelta(hours=1)).astimezone(timezone.utc).isoformat(timespec="seconds"),
+            "source_time_utc": source_time_utc,
+            "lot_types": list(AUX_LOT_TYPES),
+            "counts_by_type": counts_by_type,
+            "carparks_by_type": carparks_by_type,
+        }
+        latest_bytes = json.dumps(latest_doc, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        serving.get_blob_client(AUX_LATEST_FEATURES_BLOB).upload_blob(
+            latest_bytes,
+            overwrite=True,
+            content_settings=plain_json,
+            metadata={"sha256": sha256(latest_bytes).hexdigest(), "input_slot_sgt": latest_doc["input_slot_sgt"]},
+        )
+        return {
+            "aux_feature_cache_status": "updated",
+            "aux_counts_by_type": counts_by_type,
+        }
+
+    raise RuntimeError("Auxiliary feature cache window changed repeatedly; retry queue message.")

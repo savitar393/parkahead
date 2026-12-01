@@ -13,7 +13,7 @@ from azure.core import MatchConditions
 from azure.core.exceptions import ResourceExistsError, ResourceModifiedError, ResourceNotFoundError
 from azure.storage.blob import ContentSettings
 
-from feature_cache import update_feature_cache
+from feature_cache import update_aux_feature_cache, update_feature_cache
 
 LIVE_PREFIX = "carpark_availability_live/"
 SUBJECT_PREFIX = "/blobServices/default/containers/bronze/blobs/"
@@ -296,6 +296,7 @@ def process(body, *, bronze, silver, quarantine, serving, now: datetime) -> dict
     age = now - datetime.fromisoformat(source_time)
     publish_status, current_carparks, updated = "skipped_source_age", None, 0
     lot_types_status = "skipped_source_age"
+    aux_cache_info: dict = {"aux_feature_cache_status": "skipped_source_age"}
     feature_cache_info: dict = {"feature_cache_status": "skipped_source_age"}
     if timedelta(0) <= age <= LIVE_MAX_AGE:
         if records:
@@ -304,10 +305,15 @@ def process(body, *, bronze, silver, quarantine, serving, now: datetime) -> dict
             )
             aux_lots = parse_auxiliary_lots(snapshot, source_time)
             lot_types_status = publish_lot_types(serving, aux_lots, source_time)
+            try:
+                aux_cache_info = update_aux_feature_cache(serving, aux_lots, source_time)
+            except Exception as exc:
+                aux_cache_info = {"aux_feature_cache_status": f"error:{type(exc).__name__}"}
             feature_cache_info = update_feature_cache(serving, records, source_time)
         else:
             publish_status = "skipped_no_valid_records"
             lot_types_status = "skipped_no_valid_records"
+            aux_cache_info = {"aux_feature_cache_status": "skipped_no_valid_records"}
             feature_cache_info = {"feature_cache_status": "skipped_no_valid_records"}
 
     return {
@@ -319,5 +325,6 @@ def process(body, *, bronze, silver, quarantine, serving, now: datetime) -> dict
         "lot_types_status": lot_types_status,
         "current_carparks": current_carparks,
         "updated_carparks": updated,
+        **aux_cache_info,
         **feature_cache_info,
     }

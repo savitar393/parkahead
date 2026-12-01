@@ -10,11 +10,12 @@ Credentials are read strictly from the `LTA_DATAMALL_KEY` environment variable a
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 from urllib.request import Request, urlopen
 
@@ -22,13 +23,18 @@ if TYPE_CHECKING:
     from azure.storage.blob import ContainerClient
 
 try:
-    from azure.core.exceptions import ResourceNotFoundError
+    from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError
 except ImportError:
+    class ResourceExistsError(Exception):  # type: ignore[no-redef]
+        pass
+
     class ResourceNotFoundError(Exception):  # type: ignore[no-redef]
         pass
 
 TRAFFIC_LATEST_BLOB = "traffic/latest.json"
+TRAFFIC_BRONZE_PREFIX = "traffic_live"
 TRAFFIC_STALE_SECONDS = 300.0
+SGT = timezone(timedelta(hours=8))
 
 LTA_SPEEDBANDS_URL = "https://datamall2.mytransport.sg/ltaodataservice/v4/TrafficSpeedBands"
 LTA_INCIDENTS_URL = "https://datamall2.mytransport.sg/ltaodataservice/TrafficIncidents"
@@ -394,3 +400,60 @@ def load_or_refresh_traffic(
         return fresh
 
     return cached
+
+
+def archive_hourly_traffic_snapshot(
+    bronze: ContainerClient,
+    traffic_doc: dict[str, Any] | None,
+    *,
+    now_utc: datetime | None = None,
+) -> dict[str, Any]:
+    """Archive one immutable gzipped LTA traffic + taxi snapshot per SGT hour in Bronze.
+
+    Stored under `bronze/traffic_live/date_sgt=YYYY-MM-DD/hour=HH.json.gz` (~12-18 KB/hr)
+    so future traffic-aware ML experiments (v4) have clean historical congestion labels.
+    """
+    if not traffic_doc or (
+        int(traffic_doc.get("sampled_links") or 0) <= 0
+        and int(traffic_doc.get("taxi_count_island") or 0) <= 0
+    ):
+        return {"status": "skipped_empty"}
+
+    ts_raw = traffic_doc.get("fetched_at_utc")
+    ts_utc = now_utc or datetime.now(timezone.utc)
+    if isinstance(ts_raw, str):
+        try:
+            parsed = datetime.fromisoformat(ts_raw)
+            ts_utc = parsed.astimezone(timezone.utc) if parsed.utcoffset() is not None else parsed.replace(tzinfo=timezone.utc)
+        except ValueError:
+            pass
+
+    slot_sgt = ts_utc.astimezone(SGT).replace(minute=0, second=0, microsecond=0)
+    blob_name = f"{TRAFFIC_BRONZE_PREFIX}/date_sgt={slot_sgt.strftime('%Y-%m-%d')}/hour={slot_sgt.strftime('%H')}.json.gz"
+    client = bronze.get_blob_client(blob_name)
+    if client.exists():
+        return {"status": "hour_already_archived", "blob_name": blob_name}
+
+    try:
+        from azure.storage.blob import ContentSettings
+        ct_kwargs: dict[str, Any] = {"content_settings": ContentSettings(content_type="application/gzip")}
+    except ImportError:
+        ct_kwargs = {}
+
+    raw_bytes = json.dumps(traffic_doc, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    gz_bytes = gzip.compress(raw_bytes, compresslevel=6)
+    try:
+        client.upload_blob(
+            gz_bytes,
+            overwrite=False,
+            metadata={
+                "slot_sgt": slot_sgt.isoformat(timespec="seconds"),
+                "sampled_links": str(int(traffic_doc.get("sampled_links") or 0)),
+                "incidents_count": str(int(traffic_doc.get("incidents_count") or 0)),
+                "taxi_count_island": str(int(traffic_doc.get("taxi_count_island") or 0)),
+            },
+            **ct_kwargs,
+        )
+        return {"status": "archived", "blob_name": blob_name, "bytes": len(gz_bytes)}
+    except ResourceExistsError:
+        return {"status": "hour_already_archived", "blob_name": blob_name}

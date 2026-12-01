@@ -207,14 +207,17 @@ def poll_hdb_availability(timer: func.TimerRequest, context: func.Context) -> No
     )
 
     # Refresh live LTA traffic speedbands, incidents & taxi availability on the same 5-min cadence
+    # and archive one compact gzipped snapshot per SGT hour into Bronze for future Traffic-Aware ML (v4)
     try:
-        from traffic_client import load_or_refresh_traffic
+        from traffic_client import archive_hourly_traffic_snapshot, load_or_refresh_traffic
 
         traffic_doc = load_or_refresh_traffic(storage_container("serving"), refresh=True)
         if traffic_doc:
             summary["lta_sampled_links"] = traffic_doc.get("sampled_links", 0)
             summary["lta_incidents"] = traffic_doc.get("incidents_count", 0)
             summary["sg_taxis"] = traffic_doc.get("taxi_count_island", 0)
+            arch = archive_hourly_traffic_snapshot(storage_container("bronze"), traffic_doc)
+            summary["lta_archive_status"] = arch.get("status")
     except Exception as exc:
         logger.warning("LTA traffic refresh skipped: %s", exc)
 
@@ -317,6 +320,7 @@ def http_carpark_history(req: func.HttpRequest) -> func.HttpResponse:
         storage_container("serving"),
         req.route_params.get("carpark_id", ""),
         hours=hours,
+        lot_type=req.params.get("lot_type", "C"),
     )
     return _json_response(body, status_code=status, req=req, cache_max_age=60)
 

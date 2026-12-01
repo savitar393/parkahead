@@ -71,10 +71,18 @@ class _FakeBlobClient:
         self._store = store
         self._name = name
 
+    def exists(self) -> bool:
+        return self._name in self._store
+
     def download_blob(self) -> _FakeBlobDownload:
         if self._name not in self._store:
             raise ResourceNotFoundError(self._name)
         return _FakeBlobDownload(self._store[self._name])
+
+    def upload_blob(self, data: bytes, overwrite: bool = False, **kwargs: Any) -> None:
+        if not overwrite and self._name in self._store:
+            raise FileExistsError(self._name)
+        self._store[self._name] = bytes(data)
 
 
 class _FakeBlobItem:
@@ -1125,3 +1133,179 @@ def test_lta_speedbands_aggregation_and_urban_analytics():
     assert ua["iot_maintenance_queue"][0]["carpark_number"] == "STUCK_CP"
     assert ua["commercial_fleet_summary"]["motorcycle_available_lots"] == 25
     assert ua["commercial_fleet_summary"]["heavy_available_lots"] == 5
+
+
+def test_archive_hourly_traffic_snapshot_writes_once_per_hour_gzipped():
+    from traffic_client import archive_hourly_traffic_snapshot
+
+    bronze = _FakeContainerClient("bronze_traffic", {})
+    doc = {
+        "fetched_at_utc": "2026-12-01T12:15:00+00:00",  # 20:15 SGT -> date_sgt=2026-12-01/hour=20
+        "sampled_links": 12000,
+        "incidents_count": 7,
+        "taxi_count_island": 3400,
+    }
+    first = archive_hourly_traffic_snapshot(bronze, doc)
+    assert first["status"] == "archived"
+    assert first["blob_name"] == "traffic_live/date_sgt=2026-12-01/hour=20.json.gz"
+    raw = bronze._blobs[first["blob_name"]]
+    restored = json.loads(gzip.decompress(raw))
+    assert restored["sampled_links"] == 12000
+    assert restored["taxi_count_island"] == 3400
+
+    # Second call in the same SGT hour is skipped (immutable once-per-hour)
+    second = archive_hourly_traffic_snapshot(bronze, {**doc, "fetched_at_utc": "2026-12-01T12:45:00+00:00"})
+    assert second["status"] == "hour_already_archived"
+
+    # Empty telemetry is safely skipped
+    assert archive_hourly_traffic_snapshot(bronze, {"sampled_links": 0, "taxi_count_island": 0})["status"] == "skipped_empty"
+
+
+def test_aux_lots_forecast_exposure_and_aux_history():
+    from feature_cache import AUX_HISTORY_BLOB
+    from inference_engine import AUX_FORECAST_LATEST_BLOB
+
+    clear_caches()
+    t0 = datetime(2026, 12, 1, 19, 0, tzinfo=SGT)
+    t1 = datetime(2026, 12, 1, 20, 0, tzinfo=SGT)
+    state_blob = "current_availability/state_aux_fc.json"
+    serving = _FakeContainerClient("serving_aux_fc", {
+        CURRENT_POINTER_BLOB: json.dumps({
+            "source_time_utc": "2026-12-01T12:05:00+00:00",
+            "version_blob": state_blob,
+            "carparks": 1,
+        }).encode(),
+        state_blob: json.dumps({
+            "carparks": {
+                "BM10": {"total_lots": 200, "lots_available": 100, "event_time_utc": "2026-12-01T12:05:00+00:00"},
+            }
+        }).encode(),
+        CATALOG_BLOB: json.dumps({
+            "carparks": {"BM10": {"address": "BLK 10 BUKIT MERAH", "lat": 1.28, "lon": 103.82}}
+        }).encode(),
+        LOT_TYPES_BLOB: json.dumps({
+            "carparks": {
+                "BM10": {
+                    "Y": {"total_lots": 50, "lots_available": 30, "occupancy_rate": 0.4},
+                    "H": {"total_lots": 20, "lots_available": 12, "occupancy_rate": 0.4},
+                }
+            }
+        }).encode(),
+        AUX_FORECAST_LATEST_BLOB: json.dumps({
+            "issued_at_utc": "2026-12-01T12:06:00+00:00",
+            "input_slot_sgt": t1.isoformat(timespec="seconds"),
+            "predictions_by_type": {
+                "Y": {
+                    "BM10": {
+                        "eligibility": "eligible",
+                        "in_trained_cohort": True,
+                        "predicted_occupancy_rate": 0.46,
+                        "estimated_available_lots": 27,
+                        "predicted_delta_lots": -3,
+                        "confidence_band": {"occupancy_p10": 0.40, "occupancy_p90": 0.52, "available_lots_low": 24, "available_lots_high": 30, "interval_width_pp": 12.0},
+                        "explanation": {"base_occupancy_pct": 45.0, "summary": "Evening return", "top_factors": []},
+                    }
+                },
+                "H": {
+                    "BM10": {
+                        "eligibility": "eligible",
+                        "in_trained_cohort": True,
+                        "predicted_occupancy_rate": 0.55,
+                        "estimated_available_lots": 9,
+                        "predicted_delta_lots": -3,
+                    }
+                },
+            },
+        }).encode(),
+        AUX_HISTORY_BLOB: gzip.compress(json.dumps({
+            "latest_slot_sgt": t1.isoformat(timespec="seconds"),
+            "slots_by_type": {
+                "Y": {
+                    t0.isoformat(timespec="seconds"): {"BM10": [50, 35, "2026-12-01T11:05:00+00:00"]},
+                    t1.isoformat(timespec="seconds"): {"BM10": [50, 30, "2026-12-01T12:05:00+00:00"]},
+                },
+                "H": {
+                    t1.isoformat(timespec="seconds"): {"BM10": [20, 12, "2026-12-01T12:05:00+00:00"]},
+                },
+            },
+        }).encode()),
+    })
+
+    listed = handle_list_carparks(serving, {"lot_type": "Y"})
+    assert listed["total"] == 1
+    bm = listed["items"][0]
+    assert bm["lots_by_type"]["Y"]["forecast"]["estimated_available_lots"] == 27
+    assert "explanation" not in bm["lots_by_type"]["Y"]["forecast"]
+    assert bm["lots_by_type"]["H"]["forecast"]["estimated_available_lots"] == 9
+
+    code_det, det = handle_carpark_detail(serving, "BM10")
+    assert code_det == 200
+    assert det["lots_by_type"]["Y"]["forecast"]["explanation"]["summary"] == "Evening return"
+
+    code_hist, hist = handle_carpark_history(serving, "BM10", hours=2, lot_type="Y")
+    assert code_hist == 200
+    assert hist["lot_type"] == "Y"
+    assert hist["observed_hours"] == 2
+    assert hist["series"][0]["lots_available"] == 35
+    assert hist["series"][1]["lots_available"] == 30
+
+
+def test_score_aux_feature_cache_scores_y_and_h_independently():
+    from inference_engine import score_aux_feature_cache
+
+    class _ConstEstimator:
+        def __init__(self, val: float):
+            self._val = val
+
+        def predict(self, x):
+            return [self._val for _ in range(len(x))]
+
+    aux_fc = {
+        "input_slot_sgt": "2026-12-01T20:00:00+08:00",
+        "input_slot_utc": "2026-12-01T12:00:00+00:00",
+        "target_slot_sgt": "2026-12-01T21:00:00+08:00",
+        "target_slot_utc": "2026-12-01T13:00:00+00:00",
+        "carparks_by_type": {
+            "Y": {
+                "BM10": {"occupancy_rate": 0.4, "total_lots": 50, "lots_available": 30, "rolling_std_24h": 0.08},
+                "STATIC_Y": {"occupancy_rate": 0.81, "total_lots": 40, "lots_available": 8, "rolling_std_24h": 0.0},
+            },
+            "H": {
+                "BM10": {"occupancy_rate": 0.5, "total_lots": 20, "lots_available": 10, "rolling_std_24h": 0.12},
+            },
+        },
+    }
+    bundles = {
+        "Y": {
+            "model_version": "aux-y-test",
+            "model_type": "LightGBM",
+            "model_format": "dummy",
+            "features": ["occupancy_rate", "total_lots"],
+            "cohort": {"BM10"},
+            "estimator": _ConstEstimator(0.60),
+            "auxiliary_estimators": {
+                "h1_p10": _ConstEstimator(0.50),
+                "h1_p90": _ConstEstimator(0.70),
+                "h2_point": _ConstEstimator(0.65),
+                "h3_point": _ConstEstimator(0.70),
+            },
+        },
+        "H": {
+            "model_version": "aux-h-test",
+            "model_type": "LightGBM",
+            "model_format": "dummy",
+            "features": ["occupancy_rate", "total_lots"],
+            "cohort": {"BM10"},
+            "estimator": _ConstEstimator(0.25),
+            "auxiliary_estimators": {},
+        },
+    }
+    out = score_aux_feature_cache(aux_fc, bundles)
+    assert out["meta_by_type"]["Y"]["scored_count"] == 1
+    assert out["meta_by_type"]["Y"]["static_season_count"] == 1
+    assert out["meta_by_type"]["Y"]["supported_horizons_hours"] == [1, 2, 3]
+    assert out["predictions_by_type"]["Y"]["BM10"]["estimated_available_lots"] == 20
+    assert out["predictions_by_type"]["Y"]["BM10"]["horizons"]["3h"]["estimated_available_lots"] == 15
+    assert out["predictions_by_type"]["Y"]["STATIC_Y"]["eligibility"] == "static_season_counter"
+    assert out["predictions_by_type"]["Y"]["STATIC_Y"]["estimated_available_lots"] is None
+    assert out["predictions_by_type"]["H"]["BM10"]["estimated_available_lots"] == 15

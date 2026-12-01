@@ -132,6 +132,30 @@ export function vehicleLotView(cp: CarparkItem, vehicle: VehicleLotType = "C"): 
   };
 }
 
+/** Project a carpark onto the selected vehicle lot type (C, Y, or H), swapping live counts and ML forecast cleanly. */
+export function projectCarparkForVehicle(
+  cp: CarparkItem,
+  vehicle: VehicleLotType = "C"
+): CarparkItem | null {
+  if (vehicle === "C") return cp;
+  const snap = cp.lots_by_type?.[vehicle];
+  if (!snap) return null;
+  const occ =
+    snap.occupancy_rate !== null && snap.occupancy_rate !== undefined
+      ? snap.occupancy_rate
+      : snap.total_lots > 0
+      ? 1 - snap.lots_available / snap.total_lots
+      : null;
+  return {
+    ...cp,
+    total_lots: snap.total_lots,
+    lots_available: snap.lots_available,
+    occupancy_rate: occ,
+    data_quality_flag: "ok",
+    forecast: snap.forecast ?? null,
+  };
+}
+
 export function forecastAvailabilityRate(
   cp: CarparkItem,
   horizon: ForecastHorizon = 1
@@ -342,9 +366,9 @@ export function rankCarparks(
 
   const scored: ScoredCarpark[] = [];
 
-  for (const cp of items) {
-    const vView = vehicleLotView(cp, vehicle);
-    if (!vView) continue;
+  for (const rawCp of items) {
+    const cp = projectCarparkForVehicle(rawCp, vehicle);
+    if (!cp) continue;
 
     let distM: number | null = null;
     if (anchor) {
@@ -353,15 +377,15 @@ export function rankCarparks(
       if (distM > radiusM) continue;
     }
 
-    const curRate = vView.availability_rate;
     const isCar = vehicle === "C";
-    const predRate = isCar ? forecastAvailabilityRate(cp, horizon) : null;
-    const predLots = isCar ? forecastAvailableLots(cp, horizon) : null;
-    const hasForecast = isCar && predRate !== null && predLots !== null;
-    const usePred = isCar && mode === "forecast" && hasForecast;
+    const curRate = currentAvailabilityRate(cp);
+    const predRate = forecastAvailabilityRate(cp, horizon);
+    const predLots = forecastAvailableLots(cp, horizon);
+    const hasForecast = predRate !== null && predLots !== null;
+    const usePred = mode === "forecast" && hasForecast;
 
     const effRate = usePred ? predRate! : (curRate ?? 0);
-    const effLots = usePred ? predLots! : (vView.lots_available ?? 0);
+    const effLots = usePred ? predLots! : (cp.lots_available ?? 0);
 
     const rateScore = Math.max(0, Math.min(1, effRate));
     const lotsCap = vehicle === "C" ? 120 : vehicle === "Y" ? 40 : 15;
@@ -383,7 +407,7 @@ export function rankCarparks(
     }
 
     // Slight penalty when forecast mode is requested without coverage, or when sensor is stuck
-    const coverageBonus = isCar && mode === "forecast" && !hasForecast ? -0.08 : 0;
+    const coverageBonus = mode === "forecast" && !hasForecast ? -0.08 : 0;
     const sensorPenalty = isCar && cp.data_quality_flag === "constant_full" ? -0.35 : 0;
     const totalScore = Math.max(
       0,
@@ -393,11 +417,14 @@ export function rankCarparks(
       )
     );
 
-    const delta = isCar ? expectedDeltaFromNow(cp, horizon) : null;
+    const delta = expectedDeltaFromNow(cp, horizon);
     let reason = "Balanced availability and access";
-    if (!isCar) {
+    if (!isCar && !usePred) {
       const vLabel = vehicle === "Y" ? "Motorcycle (Y)" : "Heavy vehicle (H)";
-      reason = `${vLabel} live: ${vView.lots_available ?? 0} / ${vView.total_lots ?? 0} free`;
+      reason = `${vLabel} live: ${cp.lots_available ?? 0} / ${cp.total_lots ?? 0} free`;
+    } else if (!isCar && usePred) {
+      const vLabel = vehicle === "Y" ? "Motorcycle (Y)" : "Heavy (H)";
+      reason = `${vLabel} +${horizon}h est.: ~${predLots} free (${Math.round((predRate ?? 0) * 100)}%)`;
     } else if (cp.data_quality_flag === "constant_full") {
       reason = "Sensor stuck at 0 lots (>=48h) — verify on site";
     } else if (feeEstimate?.isFreeEntireStay) {

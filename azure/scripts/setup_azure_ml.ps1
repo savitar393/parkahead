@@ -91,7 +91,8 @@ Write-Output "=== 4. ASSIGN LEAST-PRIVILEGE RBAC FOR AML COMPUTE & ADF ==="
 az role assignment create --assignee-object-id $comp.principalId --assignee-principal-type ServicePrincipal --role "Storage Blob Data Contributor" --scope $funcStorageId -o none --only-show-errors
 az role assignment create --assignee-object-id $ws.principalId --assignee-principal-type ServicePrincipal --role "Storage Blob Data Contributor" --scope $funcStorageId -o none --only-show-errors
 az role assignment create --assignee-object-id $ws.principalId --assignee-principal-type ServicePrincipal --role "Key Vault Administrator" --scope $kvId -o none --only-show-errors
-# AML Compute Managed Identity: read silver/ (live compaction), read+write gold/ (live_incremental Parquet), models/, and serving/
+# AML Compute Managed Identity: read bronze/ & silver/ (aux + live compaction), read+write gold/, models/, and serving/
+az role assignment create --assignee-object-id $comp.principalId --assignee-principal-type ServicePrincipal --role "Storage Blob Data Reader" --scope "$lakeId/blobServices/default/containers/bronze" -o none --only-show-errors
 az role assignment create --assignee-object-id $comp.principalId --assignee-principal-type ServicePrincipal --role "Storage Blob Data Reader" --scope "$lakeId/blobServices/default/containers/silver" -o none --only-show-errors
 az role assignment create --assignee-object-id $comp.principalId --assignee-principal-type ServicePrincipal --role "Storage Blob Data Contributor" --scope "$lakeId/blobServices/default/containers/gold" -o none --only-show-errors
 az role assignment create --assignee-object-id $comp.principalId --assignee-principal-type ServicePrincipal --role "Storage Blob Data Contributor" --scope "$lakeId/blobServices/default/containers/models" -o none --only-show-errors
