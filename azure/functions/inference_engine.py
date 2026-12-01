@@ -11,6 +11,7 @@ and persists immutable hourly forecast snapshots for prospective drift monitorin
 from __future__ import annotations
 
 import io
+import gzip
 import json
 import threading
 from datetime import datetime, timedelta, timezone
@@ -430,6 +431,43 @@ def publish_hourly_forecast_snapshot(
         content_settings=plain_json,
         metadata={"sha256": digest, "input_slot_sgt": input_slot_sgt},
     )
+
+    # Maintain a single rolling 48h compact prediction index (~180 KB gzipped) for sub-200ms /history cold reads
+    try:
+        compact_blob = "forecasts/recent_48h_compact.json.gz"
+        compact_client = serving_container.get_blob_client(compact_blob)
+        compact_slots: dict[str, dict[str, list[Any]]] = {}
+        try:
+            raw_gz = compact_client.download_blob().readall()
+            existing = json.loads(gzip.decompress(raw_gz))
+            if isinstance(existing, dict) and isinstance(existing.get("slots"), dict):
+                compact_slots = existing["slots"]
+        except Exception:
+            compact_slots = {}
+
+        if slot_tag not in compact_slots:
+            slot_compact: dict[str, list[Any]] = {}
+            for cp_id, pred in (forecast_doc.get("predictions") or {}).items():
+                p_occ = pred.get("predicted_occupancy_rate")
+                p_avail = pred.get("estimated_available_lots")
+                if p_occ is not None and p_avail is not None:
+                    slot_compact[cp_id] = [round(float(p_occ), 4), int(p_avail)]
+            compact_slots[slot_tag] = slot_compact
+            if len(compact_slots) > 48:
+                keep_keys = sorted(compact_slots.keys())[-48:]
+                compact_slots = {k: compact_slots[k] for k in keep_keys}
+            gz_bytes = gzip.compress(
+                json.dumps({"schema_version": 1, "slots": compact_slots}, separators=(",", ":")).encode("utf-8"),
+                compresslevel=6,
+            )
+            compact_client.upload_blob(
+                gz_bytes,
+                overwrite=True,
+                content_settings=ContentSettings(content_type="application/gzip"),
+            )
+    except Exception:
+        pass
+
     return {
         "forecast_publish_status": slot_status,
         "slot_blob": slot_blob,

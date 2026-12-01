@@ -162,3 +162,34 @@ test("maps P10-P90 bands to plain-English confidence verdicts and ranks Cheapest
   });
   assert.equal(ranked[0].carpark.carpark_number, "FREE");
 });
+
+test("searches Singapore MRT stations, malls, and hospitals by name, code, or acronym", async () => {
+  const { searchLandmarks, walkingMinutes, SG_LANDMARKS } = await server.ssrLoadModule("/src/utils/landmarks.ts");
+  assert.ok(SG_LANDMARKS.length >= 150);
+  assert.equal(searchLandmarks("SGH", 3)[0]?.name, "Singapore General Hospital (SGH)");
+  assert.equal(searchLandmarks("EW5", 3)[0]?.name, "Bedok MRT");
+  assert.equal(searchLandmarks("OTH", 3)[0]?.name, "Our Tampines Hub");
+  assert.equal(searchLandmarks("Jewel", 3)[0]?.kind, "mall");
+  assert.equal(walkingMinutes(300), 4);
+});
+
+test("switches vehicle lot types cleanly between Car C, Motorcycle Y, and Heavy H", () => {
+  const mixed = carpark("MIXED", {
+    total_lots: 100, lots_available: 20, occupancy_rate: 0.8,
+    lots_by_type: {
+      Y: { total_lots: 40, lots_available: 32, occupancy_rate: 0.2 },
+      H: { total_lots: 10, lots_available: 6, occupancy_rate: 0.4 },
+    },
+  });
+  const carOnly = carpark("CARONLY", { total_lots: 200, lots_available: 150, occupancy_rate: 0.25 });
+
+  assert.equal(parking.vehicleLotView(mixed, "Y")?.lots_available, 32);
+  assert.equal(parking.vehicleLotView(carOnly, "Y"), null);
+
+  const bikes = parking.rankCarparks([mixed, carOnly], {
+    anchor: building, mode: "forecast", horizon: 1, radiusM: 1500,
+    weights: parking.WEIGHT_PRESETS.balanced, vehicle: "Y",
+  });
+  assert.deepEqual(bikes.map((r) => r.carpark.carpark_number), ["MIXED"]);
+  assert.equal(bikes[0].usedForecast, false);
+});

@@ -32,6 +32,8 @@ from api_handlers import (  # noqa: E402
     CATALOG_BLOB,
     CURRENT_POINTER_BLOB,
     GOLD_ANALYTICS_SUMMARY_BLOB,
+    LOT_TYPES_BLOB,
+    RECENT_FORECASTS_COMPACT_BLOB,
     ResourceNotFoundError,
     clear_caches,
     handle_alternatives,
@@ -733,3 +735,105 @@ def test_carpark_history_joins_archived_predictions_and_computes_accuracy():
     assert code2 == 200
     assert res2["forecast_accuracy"]["paired_hours"] == 2
     assert serving.downloads == downloads_after_first
+
+
+def test_carpark_history_uses_compact_48h_index_first():
+    clear_caches()
+    t0 = datetime(2026, 12, 1, 8, 0, tzinfo=SGT)
+    t1 = datetime(2026, 12, 1, 9, 0, tzinfo=SGT)
+    slots = {
+        t0.isoformat(timespec="seconds"): {"B84": [400, 200, ""]},
+        t1.isoformat(timespec="seconds"): {"B84": [400, 180, ""]},
+    }
+    compact_gz = gzip.compress(json.dumps({
+        "schema_version": 1,
+        "slots": {"20261201T08": {"B84": [0.56, 176]}},
+    }).encode())
+    serving = _FakeContainerClient("serving_compact", {
+        HISTORY_BLOB: gzip.compress(json.dumps({
+            "latest_slot_sgt": t1.isoformat(timespec="seconds"),
+            "slots": slots,
+        }).encode()),
+        RECENT_FORECASTS_COMPACT_BLOB: compact_gz,
+    })
+    code, res = handle_carpark_history(serving, "B84", hours=2)
+    assert code == 200
+    assert res["series"][1]["predicted_available_lots"] == 176
+    assert res["forecast_accuracy"]["paired_hours"] == 1
+    assert res["forecast_accuracy"]["mae_lots"] == _approx(4.0, abs=1e-4)
+    # Only HISTORY_BLOB + RECENT_FORECASTS_COMPACT_BLOB downloaded (2 total, no individual slot probes)
+    assert serving.downloads == 2
+
+
+def test_auxiliary_lot_types_parsing_and_api_exposure():
+    clear_caches()
+    # Import parse_auxiliary_lots cleanly even when azure SDK is absent locally by checking or stubbing
+    try:
+        from availability_worker import parse_auxiliary_lots
+    except ImportError:
+        parse_auxiliary_lots = None
+
+    if parse_auxiliary_lots is not None:
+        snap = {
+            "carpark_data": [
+                {
+                    "carpark_number": "A1",
+                    "update_datetime": "2026-12-01T15:00:00",
+                    "carpark_info": [
+                        {"lot_type": "C", "total_lots": "100", "lots_available": "40"},
+                        {"lot_type": "Y", "total_lots": "30", "lots_available": "18"},
+                        {"lot_type": "H", "total_lots": "10", "lots_available": "4"},
+                    ],
+                },
+                {
+                    "carpark_number": "BAD",
+                    "update_datetime": "2026-12-01T15:00:00",
+                    "carpark_info": [
+                        {"lot_type": "Y", "total_lots": "10", "lots_available": "99"},
+                    ],
+                },
+            ]
+        }
+        aux = parse_auxiliary_lots(snap, "2026-12-01T07:05:00+00:00")
+        assert set(aux.keys()) == {"A1"}
+        assert aux["A1"]["Y"]["lots_available"] == 18
+        assert aux["A1"]["H"]["total_lots"] == 10
+
+    state_blob = "current_availability/state_ml.json"
+    serving = _FakeContainerClient("serving_multilot", {
+        CURRENT_POINTER_BLOB: json.dumps({
+            "source_time_utc": "2026-12-01T07:05:00+00:00",
+            "version_blob": state_blob,
+            "carparks": 2,
+        }).encode(),
+        state_blob: json.dumps({
+            "carparks": {
+                "A1": {"total_lots": 100, "lots_available": 40, "event_time_utc": "2026-12-01T07:00:00+00:00"},
+                "C_ONLY": {"total_lots": 80, "lots_available": 50, "event_time_utc": "2026-12-01T07:00:00+00:00"},
+            }
+        }).encode(),
+        CATALOG_BLOB: json.dumps({"carparks": {}}).encode(),
+        LOT_TYPES_BLOB: json.dumps({
+            "schema_version": 1,
+            "source_time_utc": "2026-12-01T07:05:00+00:00",
+            "carparks": {
+                "A1": {
+                    "Y": {"total_lots": 30, "lots_available": 18, "occupancy_rate": 0.4},
+                    "H": {"total_lots": 10, "lots_available": 4, "occupancy_rate": 0.6},
+                }
+            },
+        }).encode(),
+    })
+
+    all_res = handle_list_carparks(serving, {})
+    assert len(all_res["items"]) == 2
+    by_id = {i["carpark_number"]: i for i in all_res["items"]}
+    assert by_id["A1"]["lots_by_type"]["Y"]["lots_available"] == 18
+    assert "lots_by_type" not in by_id["C_ONLY"]
+
+    bike_res = handle_list_carparks(serving, {"lot_type": "Y"})
+    assert [i["carpark_number"] for i in bike_res["items"]] == ["A1"]
+
+    det_code, det = handle_carpark_detail(serving, "A1")
+    assert det_code == 200
+    assert det["lots_by_type"]["H"]["lots_available"] == 4

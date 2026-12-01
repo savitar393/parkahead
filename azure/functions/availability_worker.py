@@ -21,6 +21,8 @@ ARCHIVE_PATH = re.compile(
     LIVE_PREFIX + r"date_sgt=(\d{4}-\d{2}-\d{2})/(\d{8}T\d{12})_([0-9a-f]{64})/snapshot\.json"
 )
 POINTER = "current_availability/latest.json"
+LOT_TYPES_BLOB = "current_availability/lot_types_latest.json"
+AUX_LOT_TYPES = ("Y", "H")
 JSON_SPEC = ContentSettings(content_type="application/json")
 SGT = timezone(timedelta(hours=8))
 MAX_BYTES = 8 * 1024 * 1024
@@ -124,6 +126,62 @@ def parse_rows(snapshot: dict, source_time: str, ingestion_time: str, bronze_blo
         if number in records and records[number]["event_time_utc"] == event_time:
             rejected.append({"reason": "conflicting_same_time_rows", **records.pop(number)})
     return records, rejected, duplicate_rows
+
+
+def parse_auxiliary_lots(snapshot: dict, source_time: str) -> dict[str, dict[str, dict]]:
+    """Extract validated Motorcycle ('Y') and Heavy Vehicle ('H') lot counts per carpark.
+
+    Kept separate from parse_rows() so Silver/Gold/Feature Cache schemas remain 100% Car ('C') compatible.
+    """
+    aux: dict[str, dict[str, dict]] = {}
+    source_at = datetime.fromisoformat(source_time)
+    for carpark in snapshot.get("carpark_data", []):
+        carpark_number = str(carpark.get("carpark_number", "")).strip().upper()
+        if not carpark_number:
+            continue
+        try:
+            event_time = utc_iso(carpark.get("update_datetime"))
+        except ValueError:
+            continue
+        age = source_at - datetime.fromisoformat(event_time)
+        if age < timedelta(0) or age > ROW_MAX_AGE:
+            continue
+        for lot in carpark.get("carpark_info", []):
+            lt = str(lot.get("lot_type") or "").strip().upper()
+            if lt not in AUX_LOT_TYPES:
+                continue
+            try:
+                total = int(str(lot.get("total_lots")))
+                available = int(str(lot.get("lots_available")))
+                if total <= 0 or not 0 <= available <= total:
+                    continue
+            except ValueError:
+                continue
+            cp_entry = aux.setdefault(carpark_number, {})
+            prev = cp_entry.get(lt)
+            if prev is None or event_time >= prev["event_time_utc"]:
+                cp_entry[lt] = {
+                    "total_lots": total,
+                    "lots_available": available,
+                    "occupancy_rate": round(1.0 - (available / total), 6),
+                    "event_time_utc": event_time,
+                }
+    return aux
+
+
+def publish_lot_types(serving, aux_lots: dict[str, dict[str, dict]], source_time: str) -> str:
+    """Publish compact latest Y/H lot counts sidecar for instant multi-vehicle switching."""
+    if not aux_lots:
+        return "skipped_empty"
+    payload = json_bytes({
+        "schema_version": 1,
+        "source_time_utc": source_time,
+        "carparks": aux_lots,
+    })
+    serving.get_blob_client(LOT_TYPES_BLOB).upload_blob(
+        payload, overwrite=True, content_settings=JSON_SPEC,
+    )
+    return "published"
 
 
 def write_immutable(container, name: str, payload: bytes) -> None:
@@ -237,15 +295,19 @@ def process(body, *, bronze, silver, quarantine, serving, now: datetime) -> dict
 
     age = now - datetime.fromisoformat(source_time)
     publish_status, current_carparks, updated = "skipped_source_age", None, 0
+    lot_types_status = "skipped_source_age"
     feature_cache_info: dict = {"feature_cache_status": "skipped_source_age"}
     if timedelta(0) <= age <= LIVE_MAX_AGE:
         if records:
             publish_status, current_carparks, updated = publish_current(
                 serving, records, [source_time, ingested, digest],
             )
+            aux_lots = parse_auxiliary_lots(snapshot, source_time)
+            lot_types_status = publish_lot_types(serving, aux_lots, source_time)
             feature_cache_info = update_feature_cache(serving, records, source_time)
         else:
             publish_status = "skipped_no_valid_records"
+            lot_types_status = "skipped_no_valid_records"
             feature_cache_info = {"feature_cache_status": "skipped_no_valid_records"}
 
     return {
@@ -254,6 +316,7 @@ def process(body, *, bronze, silver, quarantine, serving, now: datetime) -> dict
         "rejected_rows": len(rejected),
         "duplicate_rows": duplicates,
         "publish_status": publish_status,
+        "lot_types_status": lot_types_status,
         "current_carparks": current_carparks,
         "updated_carparks": updated,
         **feature_cache_info,

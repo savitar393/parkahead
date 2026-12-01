@@ -708,6 +708,8 @@ export function CarparkDetail({
               display: "flex",
               justifyContent: "space-between",
               alignItems: "center",
+              gap: 8,
+              flexWrap: "wrap",
               fontSize: 11,
               color: "var(--text-muted)",
               background: "var(--surface)",
@@ -857,6 +859,16 @@ export function CarparkDetail({
           {activeCp.free_parking && <span className="pill">Free: {activeCp.free_parking}</span>}
           {activeCp.short_term_parking && (
             <span className="pill">Short-term: {activeCp.short_term_parking}</span>
+          )}
+          {activeCp.lots_by_type?.Y && (
+            <span className="pill pill-high num">
+              Motorcycle (Y): {activeCp.lots_by_type.Y.lots_available} / {activeCp.lots_by_type.Y.total_lots} free
+            </span>
+          )}
+          {activeCp.lots_by_type?.H && (
+            <span className="pill pill-mod num">
+              Heavy (H): {activeCp.lots_by_type.H.lots_available} / {activeCp.lots_by_type.H.total_lots} free
+            </span>
           )}
         </div>
       </div>

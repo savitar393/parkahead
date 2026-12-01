@@ -40,6 +40,12 @@ import {
   type DestinationAnchor,
   type SavedPlace,
 } from "../utils/parking";
+import {
+  landmarkKindLabel,
+  landmarkToAnchor,
+  searchLandmarks,
+  type SgLandmark,
+} from "../utils/landmarks";
 
 interface Props {
   carparks: CarparkItem[];
@@ -93,7 +99,14 @@ export function HomeView({
 
   const suggestions = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (q.length < 2) return { areas: [] as DestinationAnchor[], carparks: [] as CarparkItem[] };
+    if (q.length < 2) {
+      return {
+        landmarks: [] as SgLandmark[],
+        areas: [] as DestinationAnchor[],
+        carparks: [] as CarparkItem[],
+      };
+    }
+    const landmarks = searchLandmarks(q, 5);
     const areas = POPULAR_AREAS.filter((a) => a.label.toLowerCase().includes(q)).slice(0, 3);
     const cps = carparks
       .filter(
@@ -102,7 +115,7 @@ export function HomeView({
           (c.address ?? "").toLowerCase().includes(q)
       )
       .slice(0, 5);
-    return { areas, carparks: cps };
+    return { landmarks, areas, carparks: cps };
   }, [query, carparks]);
 
   const topSpotlight = useMemo(() => {
@@ -130,6 +143,11 @@ export function HomeView({
     }
     if (!trimmed) {
       onStartSearch("", null, mode, horizon);
+      return;
+    }
+    const matchedLandmark = searchLandmarks(trimmed, 1)[0];
+    if (matchedLandmark) {
+      onStartSearch(matchedLandmark.name, landmarkToAnchor(matchedLandmark), mode, horizon);
       return;
     }
     const matchedArea = POPULAR_AREAS.find((a) =>
@@ -253,8 +271,8 @@ export function HomeView({
                   type="search"
                   value={query}
                   onChange={(e) => { setQuery(e.target.value); setVisitPostal(null); }}
-                  placeholder="Postal code, area, street or car park code"
-                  aria-label="Postal code, area, street or car park code"
+                  placeholder="Postal code, MRT, mall, hospital, area, or car park code"
+                  aria-label="Postal code, MRT, mall, hospital, area, or car park code"
                 />
               </div>
               <button
@@ -282,7 +300,9 @@ export function HomeView({
             )}
 
             {/* Instant suggestions dropdown inline */}
-            {(suggestions.areas.length > 0 || suggestions.carparks.length > 0) && (
+            {(suggestions.landmarks.length > 0 ||
+              suggestions.areas.length > 0 ||
+              suggestions.carparks.length > 0) && (
               <div
                 style={{
                   background: "var(--bg)",
@@ -294,6 +314,22 @@ export function HomeView({
                   gap: 4,
                 }}
               >
+                {suggestions.landmarks.map((lm) => (
+                  <button
+                    key={`${lm.kind}-${lm.name}`}
+                    type="button"
+                    className="btn-ghost"
+                    style={{ justifyContent: "space-between", width: "100%", padding: "8px 10px" }}
+                    onClick={() => onStartSearch(lm.name, landmarkToAnchor(lm), mode, horizon)}
+                  >
+                    <span style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--text)" }}>
+                      <MapPin size={14} color="#38BDF8" /> {lm.name}
+                    </span>
+                    <span className="pill" style={{ fontSize: 10.5, padding: "2px 7px" }}>
+                      {landmarkKindLabel(lm.kind)}
+                    </span>
+                  </button>
+                ))}
                 {suggestions.areas.map((area) => (
                   <button
                     key={area.label}

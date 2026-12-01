@@ -3,6 +3,7 @@ import type {
   ConfidenceBand,
   ForecastHorizon,
   HorizonForecast,
+  VehicleLotType,
 } from "../api";
 import { estimateHdbFee } from "./fees";
 
@@ -10,7 +11,7 @@ export interface DestinationAnchor {
   label: string;
   lat: number;
   lon: number;
-  kind: "area" | "carpark" | "user" | "block";
+  kind: "area" | "carpark" | "user" | "block" | "landmark";
 }
 
 export interface RecommendationWeights {
@@ -99,6 +100,36 @@ export function horizonForecast(
 export function currentAvailabilityRate(cp: CarparkItem): number | null {
   if (cp.occupancy_rate === null || cp.occupancy_rate === undefined) return null;
   return Math.max(0, Math.min(1, 1 - cp.occupancy_rate));
+}
+
+export interface VehicleLotView {
+  total_lots: number | null;
+  lots_available: number | null;
+  availability_rate: number | null;
+}
+
+/** Return live lot counts and availability rate for the selected vehicle type (C, Y, or H). */
+export function vehicleLotView(cp: CarparkItem, vehicle: VehicleLotType = "C"): VehicleLotView | null {
+  if (vehicle === "C") {
+    return {
+      total_lots: cp.total_lots,
+      lots_available: cp.lots_available,
+      availability_rate: currentAvailabilityRate(cp),
+    };
+  }
+  const snap = cp.lots_by_type?.[vehicle];
+  if (!snap) return null;
+  const occ =
+    snap.occupancy_rate !== null && snap.occupancy_rate !== undefined
+      ? snap.occupancy_rate
+      : snap.total_lots > 0
+      ? 1 - snap.lots_available / snap.total_lots
+      : null;
+  return {
+    total_lots: snap.total_lots,
+    lots_available: snap.lots_available,
+    availability_rate: occ !== null ? Math.max(0, Math.min(1, 1 - occ)) : null,
+  };
 }
 
 export function forecastAvailabilityRate(
@@ -298,9 +329,10 @@ export function rankCarparks(
     weights: RecommendationWeights;
     prioritizeCheapest?: boolean;
     arrivalMs?: number;
+    vehicle?: VehicleLotType;
   }
 ): ScoredCarpark[] {
-  const { anchor, mode, radiusM, weights, prioritizeCheapest = false } = options;
+  const { anchor, mode, radiusM, weights, prioritizeCheapest = false, vehicle = "C" } = options;
   const horizon: ForecastHorizon = options.horizon ?? 1;
   const evalArrivalMs = options.arrivalMs ?? Date.now() + (mode === "forecast" ? horizon * 3600_000 : 0);
   const wSum = Math.max(1, weights.availabilityRate + weights.distance + weights.availableLots);
@@ -311,6 +343,9 @@ export function rankCarparks(
   const scored: ScoredCarpark[] = [];
 
   for (const cp of items) {
+    const vView = vehicleLotView(cp, vehicle);
+    if (!vView) continue;
+
     let distM: number | null = null;
     if (anchor) {
       if (cp.lat === null || cp.lon === null) continue;
@@ -318,23 +353,25 @@ export function rankCarparks(
       if (distM > radiusM) continue;
     }
 
-    const curRate = currentAvailabilityRate(cp);
-    const predRate = forecastAvailabilityRate(cp, horizon);
-    const predLots = forecastAvailableLots(cp, horizon);
-    const hasForecast = predRate !== null && predLots !== null;
-    const usePred = mode === "forecast" && hasForecast;
+    const curRate = vView.availability_rate;
+    const isCar = vehicle === "C";
+    const predRate = isCar ? forecastAvailabilityRate(cp, horizon) : null;
+    const predLots = isCar ? forecastAvailableLots(cp, horizon) : null;
+    const hasForecast = isCar && predRate !== null && predLots !== null;
+    const usePred = isCar && mode === "forecast" && hasForecast;
 
     const effRate = usePred ? predRate! : (curRate ?? 0);
-    const effLots = usePred ? predLots! : (cp.lots_available ?? 0);
+    const effLots = usePred ? predLots! : (vView.lots_available ?? 0);
 
     const rateScore = Math.max(0, Math.min(1, effRate));
-    const lotsScore = Math.min(1, effLots / 120);
+    const lotsCap = vehicle === "C" ? 120 : vehicle === "Y" ? 40 : 15;
+    const lotsScore = Math.min(1, effLots / lotsCap);
     const distScore = distM !== null ? Math.max(0, 1 - distM / radiusM) : 0.5;
 
     // Optional fee preference when the "Cheapest" ranking preset is active
     let feeBonus = 0;
     let feeEstimate = null;
-    if (prioritizeCheapest) {
+    if (prioritizeCheapest && isCar) {
       feeEstimate = estimateHdbFee(cp, evalArrivalMs, 120);
       if (feeEstimate.isFreeEntireStay) {
         feeBonus = 0.30;
@@ -346,8 +383,8 @@ export function rankCarparks(
     }
 
     // Slight penalty when forecast mode is requested without coverage, or when sensor is stuck
-    const coverageBonus = mode === "forecast" && !hasForecast ? -0.08 : 0;
-    const sensorPenalty = cp.data_quality_flag === "constant_full" ? -0.35 : 0;
+    const coverageBonus = isCar && mode === "forecast" && !hasForecast ? -0.08 : 0;
+    const sensorPenalty = isCar && cp.data_quality_flag === "constant_full" ? -0.35 : 0;
     const totalScore = Math.max(
       0,
       Math.min(
@@ -356,9 +393,12 @@ export function rankCarparks(
       )
     );
 
-    const delta = expectedDeltaFromNow(cp, horizon);
+    const delta = isCar ? expectedDeltaFromNow(cp, horizon) : null;
     let reason = "Balanced availability and access";
-    if (cp.data_quality_flag === "constant_full") {
+    if (!isCar) {
+      const vLabel = vehicle === "Y" ? "Motorcycle (Y)" : "Heavy vehicle (H)";
+      reason = `${vLabel} live: ${vView.lots_available ?? 0} / ${vView.total_lots ?? 0} free`;
+    } else if (cp.data_quality_flag === "constant_full") {
       reason = "Sensor stuck at 0 lots (>=48h) — verify on site";
     } else if (feeEstimate?.isFreeEntireStay) {
       reason = `Free parking window (${feeEstimate.freeRuleLabel ?? "Sun/PH"})`;

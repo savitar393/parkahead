@@ -4,6 +4,13 @@ export const API_BASE = (
 ).replace(/\/$/, "");
 
 export type ForecastHorizon = 1 | 2 | 3;
+export type VehicleLotType = "C" | "Y" | "H";
+
+export interface LotTypeSnapshot {
+  total_lots: number;
+  lots_available: number;
+  occupancy_rate: number | null;
+}
 
 export interface ConfidenceBand {
   occupancy_p10: number;
@@ -82,6 +89,7 @@ export interface CarparkItem {
   event_time_utc: string | null;
   data_quality_flag?: "ok" | "constant_full" | "constant_empty" | string;
   data_quality_detail?: DataQualityDetail | null;
+  lots_by_type?: Partial<Record<"Y" | "H", LotTypeSnapshot>> | null;
   forecast: ForecastFields | null;
   distance_m?: number;
   ranking_score?: number;

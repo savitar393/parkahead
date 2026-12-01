@@ -40,8 +40,10 @@ from inference_engine import (
 
 CATALOG_BLOB = "metadata/carparks_catalog.json"
 CURRENT_POINTER_BLOB = "current_availability/latest.json"
+LOT_TYPES_BLOB = "current_availability/lot_types_latest.json"
 GOLD_ANALYTICS_SUMMARY_BLOB = "analytics/gold_analytics_summary.json"
 FORECAST_SLOTS_PREFIX = "forecasts/slots/slot="
+RECENT_FORECASTS_COMPACT_BLOB = "forecasts/recent_48h_compact.json.gz"
 WEATHER_STALE_SECONDS = 900.0
 
 _MEM_CACHE: dict[str, tuple[float, Any]] = {}
@@ -71,7 +73,13 @@ def _cached_response(cache_key: str, ttl_seconds: float, builder) -> Any:
     return result
 
 
-def _cached_json(container: ContainerClient, blob_name: str, ttl_seconds: float = 30.0) -> Any | None:
+def _cached_json(
+    container: ContainerClient,
+    blob_name: str,
+    ttl_seconds: float = 30.0,
+    *,
+    cache_missing: bool = False,
+) -> Any | None:
     cache_key = f"{container.container_name}:{blob_name}"
     now = time.monotonic()
     hit = _MEM_CACHE.get(cache_key)
@@ -80,6 +88,8 @@ def _cached_json(container: ContainerClient, blob_name: str, ttl_seconds: float 
     try:
         raw = container.get_blob_client(blob_name).download_blob().readall()
     except ResourceNotFoundError:
+        if cache_missing:
+            _MEM_CACHE[cache_key] = (now, None)
         return None
     if blob_name.endswith(".gz"):
         try:
@@ -104,6 +114,11 @@ def _load_current_state(serving: ContainerClient) -> tuple[dict[str, Any] | None
 
 def _load_catalog(serving: ContainerClient) -> dict[str, dict[str, Any]]:
     doc = _cached_json(serving, CATALOG_BLOB, ttl_seconds=300.0)
+    return doc.get("carparks", {}) if isinstance(doc, dict) else {}
+
+
+def _load_lot_types(serving: ContainerClient) -> dict[str, dict[str, Any]]:
+    doc = _cached_json(serving, LOT_TYPES_BLOB, ttl_seconds=30.0, cache_missing=True)
     return doc.get("carparks", {}) if isinstance(doc, dict) else {}
 
 
@@ -184,6 +199,7 @@ def _build_carpark_item(
     meta: dict[str, Any] | None,
     pred: dict[str, Any] | None,
     anomaly: dict[str, Any] | None = None,
+    aux_lots: dict[str, Any] | None = None,
     *,
     include_explanation: bool = False,
 ) -> dict[str, Any]:
@@ -207,7 +223,7 @@ def _build_carpark_item(
         if include_explanation and pred.get("explanation") is not None:
             forecast_obj["explanation"] = pred["explanation"]
 
-    return {
+    item: dict[str, Any] = {
         "carpark_number": cp_id,
         "address": meta.get("address") if meta else None,
         "lat": meta.get("lat") if meta else None,
@@ -226,6 +242,19 @@ def _build_carpark_item(
         "data_quality_flag": anomaly["flag"] if anomaly else "ok",
         "forecast": forecast_obj,
     }
+    if aux_lots:
+        lots_map: dict[str, Any] = {}
+        for lt in ("Y", "H"):
+            entry = aux_lots.get(lt)
+            if isinstance(entry, dict) and entry.get("total_lots") is not None:
+                lots_map[lt] = {
+                    "total_lots": int(entry["total_lots"]),
+                    "lots_available": int(entry["lots_available"]),
+                    "occupancy_rate": entry.get("occupancy_rate"),
+                }
+        if lots_map:
+            item["lots_by_type"] = lots_map
+    return item
 
 
 def handle_health(serving: ContainerClient, models: ContainerClient) -> dict[str, Any]:
@@ -297,10 +326,12 @@ def handle_list_carparks(serving: ContainerClient, params: dict[str, str]) -> di
     def _build() -> dict[str, Any]:
         catalog = _load_catalog(serving)
         anomalies = _load_sensor_anomalies(serving)
+        lot_types_map = _load_lot_types(serving)
         preds = forecast_doc.get("predictions", {}) if forecast_doc else {}
 
         query = (params.get("q") or "").strip().lower()
         cp_type = (params.get("car_park_type") or "").strip().upper()
+        lot_type_filter = (params.get("lot_type") or "").strip().upper()
         cohort_only = (params.get("cohort_only") or "").lower() in ("1", "true", "yes")
         exclude_constant_full = (params.get("exclude_constant_full") or "").lower() in ("1", "true", "yes")
         free_parking_only = (params.get("free_parking_only") or "").lower() in ("1", "true", "yes")
@@ -326,7 +357,11 @@ def handle_list_carparks(serving: ContainerClient, params: dict[str, str]) -> di
             meta = catalog.get(cp_id)
             pred = preds.get(cp_id)
             anom = anomalies.get(cp_id)
+            aux_lots = lot_types_map.get(cp_id)
             flag = anom["flag"] if anom else "ok"
+
+            if lot_type_filter in ("Y", "H") and not (aux_lots and lot_type_filter in aux_lots):
+                continue
 
             if cohort_only and not (pred and pred.get("in_trained_cohort")):
                 continue
@@ -375,7 +410,7 @@ def handle_list_carparks(serving: ContainerClient, params: dict[str, str]) -> di
                 if max_lon is not None and lon > max_lon:
                     continue
 
-            items.append(_build_carpark_item(cp_id, obs, meta, pred, anom, include_explanation=False))
+            items.append(_build_carpark_item(cp_id, obs, meta, pred, anom, aux_lots, include_explanation=False))
 
         if sort_by == "occupancy_asc":
             items.sort(key=lambda r: (r["occupancy_rate"] is None, r["occupancy_rate"] or 0.0, r["carpark_number"]))
@@ -417,13 +452,15 @@ def handle_carpark_detail(serving: ContainerClient, carpark_id: str) -> tuple[in
     catalog = _load_catalog(serving)
     forecast_doc = _load_latest_forecast(serving)
     anomalies = _load_sensor_anomalies(serving)
+    lot_types_map = _load_lot_types(serving)
     obs = current_map.get(cp_id)
     meta = catalog.get(cp_id)
     pred = (forecast_doc.get("predictions", {}) if forecast_doc else {}).get(cp_id)
     anom = anomalies.get(cp_id)
+    aux_lots = lot_types_map.get(cp_id)
     if obs is None and meta is None:
         return 404, {"error": "carpark_not_found", "carpark_number": cp_id}
-    item = _build_carpark_item(cp_id, obs, meta, pred, anom, include_explanation=True)
+    item = _build_carpark_item(cp_id, obs, meta, pred, anom, aux_lots, include_explanation=True)
     if anom:
         item["data_quality_detail"] = anom
     item["source_time_utc"] = pointer.get("source_time_utc") if pointer else None
@@ -529,24 +566,32 @@ def handle_carpark_history(serving: ContainerClient, carpark_id: str, hours: int
         return 404, {"error": "history_empty"}
 
     latest_dt = slot_floor_sgt(datetime.fromisoformat(latest_str))
-    available_slot_tags = _list_forecast_slot_tags(serving)
+    compact_doc = _cached_json(
+        serving, RECENT_FORECASTS_COMPACT_BLOB, ttl_seconds=60.0, cache_missing=True
+    )
+    compact_slots = compact_doc.get("slots", {}) if isinstance(compact_doc, dict) else {}
 
-    # Bound retrospective forecast joins to the most recent 48h to stay fast and low-memory
+    # Prefer the single 180 KB gzipped compact index; fall back to per-hour blobs only if any slot is missing
     slot_schedule: list[tuple[datetime, str, str | None]] = []
-    tags_to_load: list[str] = []
+    missing_from_compact: list[str] = []
     for offset in range(hours - 1, -1, -1):
         slot_dt = latest_dt - timedelta(hours=offset)
         key = slot_dt.isoformat(timespec="seconds")
         issue_tag: str | None = None
-        if offset < 48 and available_slot_tags:
+        if offset < 48:
             cand = (slot_dt - timedelta(hours=1)).strftime("%Y%m%dT%H")
-            if cand in available_slot_tags:
+            if cand in compact_slots:
                 issue_tag = cand
-                tags_to_load.append(cand)
+            else:
+                missing_from_compact.append(cand)
+                issue_tag = cand
         slot_schedule.append((slot_dt, key, issue_tag))
 
-    if tags_to_load:
-        _prefetch_forecast_slots(serving, tags_to_load)
+    if missing_from_compact:
+        available_slot_tags = _list_forecast_slot_tags(serving)
+        tags_to_load = [t for t in missing_from_compact if t in available_slot_tags]
+        if tags_to_load:
+            _prefetch_forecast_slots(serving, tags_to_load)
 
     series: list[dict[str, Any]] = []
     observed_points = 0
@@ -557,9 +602,13 @@ def handle_carpark_history(serving: ContainerClient, carpark_id: str, hours: int
         pred_occ: float | None = None
         pred_avail: int | None = None
         if issue_tag is not None:
-            compact_slot = _FORECAST_SLOT_CACHE.get(f"{serving.container_name}:{issue_tag}")
-            if compact_slot is not None and cp_id in compact_slot:
-                pred_occ, pred_avail = compact_slot[cp_id]
+            compact_entry = compact_slots.get(issue_tag, {}).get(cp_id)
+            if isinstance(compact_entry, (list, tuple)) and len(compact_entry) >= 2:
+                pred_occ, pred_avail = float(compact_entry[0]), int(compact_entry[1])
+            else:
+                compact_slot = _FORECAST_SLOT_CACHE.get(f"{serving.container_name}:{issue_tag}")
+                if compact_slot is not None and cp_id in compact_slot:
+                    pred_occ, pred_avail = compact_slot[cp_id]
 
         entry = slots.get(key, {}).get(cp_id)
         if entry:
