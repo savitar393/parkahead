@@ -10,6 +10,7 @@ import {
   CloudRain,
   Sun,
   Layers,
+  Building2,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -24,6 +25,7 @@ import {
   Cell,
 } from "recharts";
 import type { ModelHealthResponse, SummaryResponse } from "../api";
+import { UrbanPlannerPanel } from "./UrbanPlannerPanel";
 
 interface Props {
   summary: SummaryResponse | null;
@@ -56,7 +58,7 @@ function formatPriorityTier(tier?: string): { label: string; cls: string } {
 }
 
 export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
-  const [subTab, setSubTab] = useState<"historical" | "methodology">("historical");
+  const [subTab, setSubTab] = useState<"historical" | "urban" | "methodology">("historical");
   const [selectedDay, setSelectedDay] = useState(4); // Friday default
   const [selectedHour, setSelectedHour] = useState(18); // 18:00 SGT default
 
@@ -159,6 +161,16 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
               <button
                 type="button"
                 role="tab"
+                aria-selected={subTab === "urban"}
+                className={`seg-btn ${subTab === "urban" ? "active-now" : ""}`}
+                onClick={() => setSubTab("urban")}
+              >
+                <Building2 size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
+                Urban Planner &amp; Traffic
+              </button>
+              <button
+                type="button"
+                role="tab"
                 aria-selected={subTab === "methodology"}
                 className={`seg-btn ${subTab === "methodology" ? "active-forecast" : ""}`}
                 onClick={() => setSubTab("methodology")}
@@ -170,7 +182,9 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
           </div>
         </section>
 
-        {subTab === "historical" ? (
+        {subTab === "urban" ? (
+          <UrbanPlannerPanel onOpenCarpark={onOpenCarpark} />
+        ) : subTab === "historical" ? (
           <>
             {/* Live Context Strip (Weather + Sensor Quality) */}
             {(weather || dq) && (

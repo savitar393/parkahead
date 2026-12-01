@@ -415,6 +415,164 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   return (await res.json()) as T;
 }
 
+export interface TrafficIncident {
+  type: string;
+  lat: number;
+  lon: number;
+  message: string;
+}
+
+export interface CongestedRoadCorridor {
+  road_name: string;
+  road_category: string;
+  avg_speed_kmh: number;
+  min_speed_band: number;
+  congested_pct: number;
+  link_count: number;
+  lat: number;
+  lon: number;
+  nearby_hdb_count?: number;
+  nearby_hdb_avg_occ_pct?: number | null;
+}
+
+export type CongestedSegmentTuple = [number, number, number, number, number, string, string];
+
+export interface TrafficLiveResponse {
+  lta_enabled: boolean;
+  fetched_at_utc: string | null;
+  sampled_links: number;
+  congested_links_count?: number;
+  congested_links_pct: number | null;
+  overall_avg_kmh: number | null;
+  expressway_avg_kmh: number | null;
+  arterial_avg_kmh: number | null;
+  speedband_counts?: Record<string, number> | null;
+  incidents_count: number;
+  incidents: TrafficIncident[];
+  top_congested_roads?: CongestedRoadCorridor[];
+  congested_segments: CongestedSegmentTuple[];
+  taxi_count_island: number;
+  taxi_timestamp_sgt?: string | null;
+}
+
+export interface UrbanAnalyticsResponse {
+  generated_at_utc: string | null;
+  history_hours_analyzed: number;
+  weather: WeatherSnapshot | null;
+  traffic_summary: {
+    lta_enabled: boolean;
+    fetched_at_utc: string | null;
+    sampled_links: number;
+    congested_links_pct: number | null;
+    overall_avg_kmh: number | null;
+    expressway_avg_kmh: number | null;
+    arterial_avg_kmh: number | null;
+    speedband_counts: Record<string, number> | null;
+    incidents_count: number;
+    incidents: TrafficIncident[];
+    top_congested_roads: CongestedRoadCorridor[];
+    taxi_count_island: number;
+    taxi_timestamp_sgt: string | null;
+  };
+  traffic_parking_correlation: {
+    paired_carparks: number;
+    pearson_r_speed_vs_occ: number | null;
+    congested_zone_avg_occ_pct: number | null;
+    congested_zone_count: number;
+    freeflow_zone_avg_occ_pct: number | null;
+    freeflow_zone_count: number;
+    occ_gap_pp: number | null;
+    near_full_carparks_now: number;
+    cruising_hotspots: Array<{
+      carpark_number: string;
+      address: string;
+      occupancy_pct: number;
+      lots_available: number;
+      total_lots: number;
+      nearby_speed_kmh: number;
+      nearby_congested_pct: number;
+      nearby_taxis: number;
+      cruising_risk_score: number;
+    }>;
+  };
+  ev_charger_siting: {
+    overnight_slow_candidates: Array<{
+      carpark_number: string;
+      address: string;
+      car_park_type: string;
+      total_lots: number;
+      overnight_occ_pct: number;
+      overnight_std_pp: number;
+      readiness_score: number;
+    }>;
+    daytime_fast_candidates: Array<{
+      carpark_number: string;
+      address: string;
+      car_park_type: string;
+      total_lots: number;
+      daytime_occ_pct: number;
+      daytime_turnover_std_pp: number;
+      readiness_score: number;
+    }>;
+  };
+  land_capacity_audit: {
+    total_idle_lots_now: number;
+    underutilized_count: number;
+    chronic_bottleneck_count: number;
+    underutilized_candidates: Array<{
+      carpark_number: string;
+      address: string;
+      car_park_type: string;
+      is_surface: boolean;
+      total_lots: number;
+      avg_occ_pct: number;
+      peak_occ_pct: number;
+      idle_lots_at_peak: number;
+    }>;
+    chronic_bottlenecks: Array<{
+      carpark_number: string;
+      address: string;
+      car_park_type: string;
+      total_lots: number;
+      avg_occ_pct: number;
+      peak_occ_pct: number;
+      pct_hours_above_90: number;
+    }>;
+  };
+  surge_pricing_candidates: Array<{
+    congested_id: string;
+    congested_address: string;
+    congested_pred_occ_pct: number;
+    congested_pred_avail: number;
+    relief_id: string;
+    relief_address: string;
+    relief_pred_occ_pct: number;
+    relief_pred_avail: number;
+    distance_m: number;
+    occ_gap_pp: number;
+  }>;
+  iot_maintenance_queue: Array<{
+    carpark_number: string;
+    address: string;
+    car_park_type: string;
+    flag: string;
+    observed_hours_checked: number;
+    total_lots: number | null;
+    lots_available: number | null;
+    lat: number | null;
+    lon: number | null;
+  }>;
+  commercial_fleet_summary: {
+    motorcycle_carparks: number;
+    motorcycle_total_lots: number;
+    motorcycle_available_lots: number;
+    heavy_carparks: number;
+    heavy_total_lots: number;
+    heavy_available_lots: number;
+    high_clearance_carparks: number;
+  };
+}
+
 export const api = {
   summary: (signal?: AbortSignal) => getJson<SummaryResponse>("/summary", signal),
   carparks: (params: Record<string, string | number | boolean | undefined>, signal?: AbortSignal) => {
@@ -434,4 +592,6 @@ export const api = {
       signal
     ),
   modelHealth: (signal?: AbortSignal) => getJson<ModelHealthResponse>("/model-health", signal),
+  traffic: (signal?: AbortSignal) => getJson<TrafficLiveResponse>("/traffic", signal),
+  urbanAnalytics: (signal?: AbortSignal) => getJson<UrbanAnalyticsResponse>("/urban-analytics", signal),
 };

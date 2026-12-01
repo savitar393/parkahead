@@ -205,6 +205,19 @@ def poll_hdb_availability(timer: func.TimerRequest, context: func.Context) -> No
         past_due=timer.past_due,
         blob_name=blob_name,
     )
+
+    # Refresh live LTA traffic speedbands, incidents & taxi availability on the same 5-min cadence
+    try:
+        from traffic_client import load_or_refresh_traffic
+
+        traffic_doc = load_or_refresh_traffic(storage_container("serving"), refresh=True)
+        if traffic_doc:
+            summary["lta_sampled_links"] = traffic_doc.get("sampled_links", 0)
+            summary["lta_incidents"] = traffic_doc.get("incidents_count", 0)
+            summary["sg_taxis"] = traffic_doc.get("taxi_count_island", 0)
+    except Exception as exc:
+        logger.warning("LTA traffic refresh skipped: %s", exc)
+
     level = logging.INFO if summary["source_freshness"] == "fresh" else logging.WARNING
     logger.log(level, "HDB_SNAPSHOT %s", json.dumps(summary, allow_nan=False))
 
@@ -362,6 +375,32 @@ def http_model_health(req: func.HttpRequest) -> func.HttpResponse:
         )
     except ResourceNotFoundError as exc:
         return _json_response({"error": "model_not_found", "detail": str(exc)}, status_code=404)
+
+
+@app.route(route="traffic", methods=["GET", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
+def http_traffic(req: func.HttpRequest) -> func.HttpResponse:
+    if req.method == "OPTIONS":
+        return func.HttpResponse(status_code=204, headers=_cors_headers())
+    from urban_analytics import handle_traffic_live
+
+    return _json_response(
+        handle_traffic_live(storage_container("serving")),
+        req=req,
+        cache_max_age=60,
+    )
+
+
+@app.route(route="urban-analytics", methods=["GET", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
+def http_urban_analytics(req: func.HttpRequest) -> func.HttpResponse:
+    if req.method == "OPTIONS":
+        return func.HttpResponse(status_code=204, headers=_cors_headers())
+    from urban_analytics import handle_urban_analytics
+
+    return _json_response(
+        handle_urban_analytics(storage_container("serving")),
+        req=req,
+        cache_max_age=120,
+    )
 
 
 @app.route(route="telegram/webhook", methods=["POST", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)

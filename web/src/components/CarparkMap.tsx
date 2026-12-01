@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
-import { Flame, MapPin, Pause, Play, Search, X } from "lucide-react";
-import type { CarparkItem, ForecastHorizon, VehicleLotType } from "../api";
+import { Activity, Flame, MapPin, Pause, Play, Search, X } from "lucide-react";
+import { api, type CarparkItem, type ForecastHorizon, type TrafficLiveResponse, type VehicleLotType } from "../api";
 import {
   POPULAR_AREAS,
   availabilityTier,
@@ -55,10 +55,14 @@ export function CarparkMap({
   const mapRef = useRef<L.Map | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const anchorLayerRef = useRef<L.LayerGroup | null>(null);
+  const trafficLayerRef = useRef<L.LayerGroup | null>(null);
   const rendererRef = useRef<L.Canvas | null>(null);
   const heatCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [mapView, setMapView] = useState<"markers" | "heatmap">("markers");
+  const [showTraffic, setShowTraffic] = useState(false);
+  const [trafficData, setTrafficData] = useState<TrafficLiveResponse | null>(null);
+  const [trafficLoading, setTrafficLoading] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
 
@@ -117,6 +121,7 @@ export function CarparkMap({
 
     rendererRef.current = L.canvas({ padding: 0.5 });
     anchorLayerRef.current = L.layerGroup().addTo(map);
+    trafficLayerRef.current = L.layerGroup().addTo(map);
     markersLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
 
@@ -157,6 +162,75 @@ export function CarparkMap({
       map.setView([anchor.lat, anchor.lon], zoom, { animate: true });
     }
   }, [anchor, radiusM]);
+
+  // Lazily fetch live LTA traffic congestion segments + incidents when Traffic overlay is toggled on
+  useEffect(() => {
+    if (!showTraffic || trafficData) return;
+    const ctrl = new AbortController();
+    setTrafficLoading(true);
+    api
+      .traffic(ctrl.signal)
+      .then((res) => {
+        if (!ctrl.signal.aborted) setTrafficData(res);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!ctrl.signal.aborted) setTrafficLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [showTraffic, trafficData]);
+
+  // Render live LTA DataMall congested road segments & incidents on Leaflet
+  useEffect(() => {
+    const layer = trafficLayerRef.current;
+    const renderer = rendererRef.current;
+    if (!layer || !renderer) return;
+    layer.clearLayers();
+    if (!showTraffic || !trafficData) return;
+
+    for (const seg of trafficData.congested_segments ?? []) {
+      const [sLat, sLon, eLat, eLon, band, roadName, cat] = seg;
+      const color = band <= 1 ? "#FB7185" : band <= 2 ? "#F97316" : "#FBBF24";
+      L.polyline(
+        [
+          [sLat, sLon],
+          [eLat, eLon],
+        ],
+        {
+          renderer,
+          color,
+          weight: band <= 1 ? 4.5 : 3.2,
+          opacity: 0.85,
+        }
+      )
+        .bindTooltip(
+          `<div style="font-family:Inter,sans-serif;font-size:11.5px">
+            <strong>${roadName}</strong> (${cat})<br/>
+            <span style="color:${color}">LTA SpeedBand ${band}</span> (${(band - 1) * 10}–${band * 10 - 1} km/h)
+          </div>`,
+          { sticky: true }
+        )
+        .addTo(layer);
+    }
+
+    for (const inc of trafficData.incidents ?? []) {
+      L.circleMarker([inc.lat, inc.lon], {
+        renderer,
+        radius: 7,
+        color: "#FFFFFF",
+        weight: 2,
+        fillColor: "#EF4444",
+        fillOpacity: 0.95,
+      })
+        .bindTooltip(
+          `<div style="font-family:Inter,sans-serif;font-size:11.5px;max-width:240px;white-space:normal">
+            <strong style="color:#FB7185">LTA ${inc.type}</strong><br/>${inc.message}
+          </div>`,
+          { direction: "top", sticky: true }
+        )
+        .addTo(layer);
+    }
+  }, [showTraffic, trafficData]);
 
   // Render interactive pressure heatmap onto overlay canvas synchronized with Leaflet pan/zoom
   useEffect(() => {
@@ -422,6 +496,15 @@ export function CarparkMap({
             >
               <Flame size={12} /> Heatmap
             </button>
+            <button
+              type="button"
+              className={`seg-btn ${showTraffic ? "active-now" : ""}`}
+              style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+              onClick={() => setShowTraffic((v) => !v)}
+              title="Overlay live LTA DataMall congested roads & traffic incidents"
+            >
+              <Activity size={12} /> {trafficLoading ? "LTA..." : "Traffic"}
+            </button>
           </div>
 
           <div className="segmented" role="group" aria-label="Availability time horizon">
@@ -504,6 +587,12 @@ export function CarparkMap({
         {!isCar && (
           <span className="legend-item" style={{ color: "#BEF264" }}>
             {vehicle === "Y" ? "Motorcycle (Y) live lots" : "Heavy Vehicle (H) live lots"}
+          </span>
+        )}
+        {showTraffic && (
+          <span className="legend-item" style={{ color: "#FB7185" }}>
+            <span className="pa-dot" style={{ background: "#EF4444" }} /> LTA Jam &amp; Incidents (
+            {trafficData?.incidents_count ?? 0})
           </span>
         )}
       </div>

@@ -1023,3 +1023,104 @@ def test_telegram_bot_webhook_commands_and_secret_validation():
             os.environ.pop("TELEGRAM_WEBHOOK_SECRET", None)
         else:
             os.environ["TELEGRAM_WEBHOOK_SECRET"] = prev
+
+
+def test_lta_speedbands_aggregation_and_urban_analytics():
+    from traffic_client import aggregate_lta_speedbands, clear_traffic_cache
+    from urban_analytics import handle_urban_analytics
+
+    clear_caches()
+    clear_traffic_cache()
+
+    links = [
+        {"LinkID": "1", "RoadName": "CENTRAL EXP", "RoadCategory": "1", "SpeedBand": 2, "MinimumSpeed": "10", "MaximumSpeed": "19", "StartLat": "1.300", "StartLon": "103.850", "EndLat": "1.301", "EndLon": "103.851"},
+        {"LinkID": "2", "RoadName": "CENTRAL EXP", "RoadCategory": "1", "SpeedBand": 2, "MinimumSpeed": "10", "MaximumSpeed": "19", "StartLat": "1.301", "StartLon": "103.851", "EndLat": "1.302", "EndLon": "103.852"},
+        {"LinkID": "3", "RoadName": "EAST FREEWAY", "RoadCategory": "1", "SpeedBand": 7, "MinimumSpeed": "60", "MaximumSpeed": "69", "StartLat": "1.350", "StartLon": "103.940", "EndLat": "1.351", "EndLon": "103.941"},
+        {"LinkID": "4", "RoadName": "EAST FREEWAY", "RoadCategory": "1", "SpeedBand": 7, "MinimumSpeed": "60", "MaximumSpeed": "69", "StartLat": "1.351", "StartLon": "103.941", "EndLat": "1.352", "EndLon": "103.942"},
+    ]
+    incidents = [
+        {"Type": "Vehicle breakdown", "Latitude": 1.301, "Longitude": 103.851, "Message": "Breakdown on CENTRAL EXP"}
+    ]
+    traffic = aggregate_lta_speedbands(links, incidents, taxi_count=3200, taxi_grid={"130,10385": 18})
+    assert traffic["lta_enabled"] is True
+    assert traffic["sampled_links"] == 4
+    assert traffic["congested_links_pct"] == _approx(50.0, abs=0.1)
+    assert traffic["incidents_count"] == 1
+    assert traffic["top_congested_roads"][0]["road_name"] == "CENTRAL EXP"
+    assert len(traffic["congested_segments"]) == 2
+
+    # Build 60 hours of history for EV siting, under-utilized surface audit, bottleneck, and stuck sensor
+    t_end = datetime(2026, 12, 1, 16, 0, tzinfo=SGT)
+    slots: dict[str, dict[str, list[Any]]] = {}
+    for h in range(0, 60):
+        slot_dt = t_end - timedelta(hours=h)
+        skey = slot_dt.isoformat(timespec="seconds")
+        hr = slot_dt.hour
+        is_night = hr >= 22 or hr <= 6
+        slots[skey] = {
+            "HOT_CP": [200, 10 if (h % 2 == 0) else 16, ""],                  # >=92% full constantly -> bottleneck + cruising hotspot
+            "RELIEF_CP": [300, 180 + (h % 5), ""],                            # 40% occ within 300m of HOT_CP -> surge relief pair
+            "EV_NIGHT": [400, 60 if is_night else 200, ""],                   # 85% overnight occ -> EV slow candidate
+            "EV_FAST": [250, 20 if (hr % 2 == 0) else 150, ""],               # huge daytime turnover std -> EV fast candidate
+            "IDLE_SURF": [120, 90 + (h % 6), ""],                             # <=25% peak occ surface -> under-utilized
+            "STUCK_CP": [150, 0, ""],                                         # 60h constant full -> IoT maintenance queue
+        }
+
+    state_blob = "current_availability/state_ua.json"
+    serving = _FakeContainerClient("serving_ua", {
+        CURRENT_POINTER_BLOB: json.dumps({
+            "source_time_utc": "2026-12-01T08:00:00+00:00",
+            "version_blob": state_blob,
+            "carparks": 6,
+        }).encode(),
+        state_blob: json.dumps({
+            "carparks": {
+                "HOT_CP": {"total_lots": 200, "lots_available": 12, "event_time_utc": "2026-12-01T08:00:00+00:00"},
+                "RELIEF_CP": {"total_lots": 300, "lots_available": 180, "event_time_utc": "2026-12-01T08:00:00+00:00"},
+                "EV_NIGHT": {"total_lots": 400, "lots_available": 190, "event_time_utc": "2026-12-01T08:00:00+00:00"},
+                "EV_FAST": {"total_lots": 250, "lots_available": 110, "event_time_utc": "2026-12-01T08:00:00+00:00"},
+                "IDLE_SURF": {"total_lots": 120, "lots_available": 96, "event_time_utc": "2026-12-01T08:00:00+00:00"},
+                "STUCK_CP": {"total_lots": 150, "lots_available": 0, "event_time_utc": "2026-12-01T08:00:00+00:00"},
+            }
+        }).encode(),
+        CATALOG_BLOB: json.dumps({
+            "carparks": {
+                "HOT_CP": {"address": "CENTRAL HOT", "lat": 1.3005, "lon": 103.8505, "car_park_type": "MULTI-STOREY CAR PARK", "night_parking": "YES", "gantry_height": 2.15},
+                "RELIEF_CP": {"address": "CENTRAL RELIEF", "lat": 1.3025, "lon": 103.8510, "car_park_type": "MULTI-STOREY CAR PARK", "night_parking": "YES", "gantry_height": 2.20},
+                "EV_NIGHT": {"address": "RESIDENTIAL MSCP", "lat": 1.3505, "lon": 103.9405, "car_park_type": "MULTI-STOREY CAR PARK", "night_parking": "YES", "gantry_height": 2.15},
+                "EV_FAST": {"address": "TOWN HUB", "lat": 1.3510, "lon": 103.9410, "car_park_type": "BASEMENT CAR PARK", "night_parking": "YES", "gantry_height": 2.20},
+                "IDLE_SURF": {"address": "QUIET SURFACE LOT", "lat": 1.3520, "lon": 103.9420, "car_park_type": "SURFACE CAR PARK", "night_parking": "NO", "gantry_height": 0.0},
+                "STUCK_CP": {"address": "BROKEN SENSOR", "lat": 1.3030, "lon": 103.8520, "car_park_type": "SURFACE CAR PARK", "night_parking": "NO", "gantry_height": 0.0},
+            }
+        }).encode(),
+        HISTORY_BLOB: gzip.compress(json.dumps({
+            "latest_slot_sgt": t_end.isoformat(timespec="seconds"),
+            "slots": slots,
+        }).encode()),
+        FORECAST_LATEST_BLOB: json.dumps({
+            "issued_at_utc": "2026-12-01T08:00:00+00:00",
+            "predictions": {
+                "HOT_CP": {"predicted_occupancy_rate": 0.94, "estimated_available_lots": 12, "predicted_delta_lots": -8},
+                "RELIEF_CP": {"predicted_occupancy_rate": 0.40, "estimated_available_lots": 180, "predicted_delta_lots": 0},
+            },
+        }).encode(),
+        LOT_TYPES_BLOB: json.dumps({
+            "carparks": {
+                "HOT_CP": {"Y": {"total_lots": 40, "lots_available": 25}, "H": {"total_lots": 8, "lots_available": 5}}
+            }
+        }).encode(),
+    })
+
+    ua = handle_urban_analytics(serving, traffic_doc=traffic)
+    assert ua["traffic_summary"]["lta_enabled"] is True
+    assert ua["traffic_summary"]["taxi_count_island"] == 3200
+    assert ua["traffic_parking_correlation"]["cruising_hotspots"][0]["carpark_number"] == "HOT_CP"
+    assert any(c["carpark_number"] == "EV_NIGHT" for c in ua["ev_charger_siting"]["overnight_slow_candidates"])
+    assert any(c["carpark_number"] == "EV_FAST" for c in ua["ev_charger_siting"]["daytime_fast_candidates"])
+    assert ua["land_capacity_audit"]["underutilized_candidates"][0]["carpark_number"] == "IDLE_SURF"
+    assert ua["land_capacity_audit"]["chronic_bottlenecks"][0]["carpark_number"] == "HOT_CP"
+    assert ua["surge_pricing_candidates"][0]["congested_id"] == "HOT_CP"
+    assert ua["surge_pricing_candidates"][0]["relief_id"] == "RELIEF_CP"
+    assert ua["iot_maintenance_queue"][0]["carpark_number"] == "STUCK_CP"
+    assert ua["commercial_fleet_summary"]["motorcycle_available_lots"] == 25
+    assert ua["commercial_fleet_summary"]["heavy_available_lots"] == 5
