@@ -10,7 +10,10 @@ import {
   AlertTriangle,
   CloudRain,
   Sun,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
+import { BrandLogo } from "./components/BrandLogo";
 import {
   api,
   type CarparksResponse,
@@ -63,6 +66,25 @@ export default function App() {
   const [savedPlaces, setSavedPlaces] = useState<SavedPlace[]>(() => loadSavedPlaces());
   const [recentSearches, setRecentSearches] = useState<string[]>(() => loadRecentSearches());
   const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("parkahead_rail_collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleRail = useCallback(() => {
+    setRailCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("parkahead_rail_collapsed", next ? "1" : "0");
+      } catch {
+        /* ignore storage errors */
+      }
+      return next;
+    });
+  }, []);
 
   const activeRefresh = useRef<AbortController | null>(null);
   const fetchCore = useCallback(async () => {
@@ -207,19 +229,34 @@ export default function App() {
 
   return (
     <div className="pa-shell">
-      {/* Desktop Navigation Rail */}
-      <aside className="pa-rail" aria-label="Primary navigation">
-        <button type="button" className="pa-brand" onClick={() => setPage("home")}>
-          <div className="pa-brand-icon" aria-hidden="true">
-            P
-          </div>
-          <div>
-            <div className="pa-brand-name">
-              Park<span>Ahead</span>
+      {/* Desktop Navigation Rail (Shrinkable) */}
+      <aside className={`pa-rail ${railCollapsed ? "collapsed" : ""}`} aria-label="Primary navigation">
+        <div className="pa-rail-top">
+          <button
+            type="button"
+            className="pa-brand"
+            onClick={() => setPage("home")}
+            title="ParkAhead — Know before you go."
+          >
+            <BrandLogo size={34} className="pa-brand-svg" />
+            <div className="pa-brand-text">
+              <div className="pa-brand-name">
+                Park<span>Ahead</span>
+              </div>
+              <div className="pa-brand-tagline">Know before you go.</div>
             </div>
-            <div className="pa-brand-tagline">Know before you go.</div>
-          </div>
-        </button>
+          </button>
+          <button
+            type="button"
+            className="pa-collapse-btn"
+            onClick={toggleRail}
+            aria-label={railCollapsed ? "Expand navigation sidebar" : "Collapse navigation sidebar"}
+            aria-expanded={!railCollapsed}
+            title={railCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            {railCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
+          </button>
+        </div>
 
         <nav className="pa-nav">
           {navItems.map((item) => (
@@ -228,10 +265,12 @@ export default function App() {
               type="button"
               className={`pa-nav-btn ${page === item.id ? "active" : ""}`}
               onClick={() => setPage(item.id)}
+              title={railCollapsed ? item.label : undefined}
+              aria-label={item.label}
             >
               <span className="pa-nav-btn-left">
                 {item.icon}
-                <span>{item.label}</span>
+                <span className="pa-nav-label">{item.label}</span>
               </span>
               {item.badge !== undefined && <span className="pa-badge-count num">{item.badge}</span>}
             </button>
@@ -241,53 +280,76 @@ export default function App() {
         <div className="pa-rail-footer">
           {weather && (
             <div
-              className={`weather-chip num ${weather.is_raining ? "raining" : ""}`}
-              style={{ justifyContent: "space-between", width: "100%", borderRadius: "var(--radius-sm)", padding: "6px 9px" }}
-              title={`NEA Rainfall (${weather.station_count ?? 0} stations, ${formatSgtHour(weather.timestamp_sgt)})`}
+              className={`weather-chip num ${weather.is_raining ? "raining" : ""} ${
+                railCollapsed ? "compact" : ""
+              }`}
+              style={{
+                justifyContent: railCollapsed ? "center" : "space-between",
+                width: "100%",
+                borderRadius: "var(--radius-sm)",
+                padding: railCollapsed ? "7px 4px" : "6px 9px",
+              }}
+              title={`NEA Rainfall: ${weather.is_raining ? "Rain" : "Dry"} · ${weather.rainfall_island_mean_mm.toFixed(1)} mm/h (${weather.station_count ?? 0} stations)`}
             >
               <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                {weather.is_raining ? <CloudRain size={13} /> : <Sun size={13} color="#FBBF24" />}
-                {weather.is_raining ? "SG Rain" : "SG Dry"}
+                {weather.is_raining ? <CloudRain size={14} /> : <Sun size={14} color="#FBBF24" />}
+                {!railCollapsed && (weather.is_raining ? "SG Rain" : "SG Dry")}
               </span>
-              <span>
-                {weather.rainfall_island_mean_mm.toFixed(1)} mm/h
-              </span>
+              {!railCollapsed && <span>{weather.rainfall_island_mean_mm.toFixed(1)} mm/h</span>}
             </div>
           )}
 
-          <div className="pa-freshness-box num">
-            <div className="pa-status-row">
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "var(--text)" }}>
-                <span
-                  className="pa-dot"
-                  style={{ background: isStale ? "var(--avail-mod)" : "var(--avail-high)" }}
-                />
-                {isStale ? "Data delayed" : "Latest observation"}
-              </span>
+          {railCollapsed ? (
+            <div
+              className="pa-freshness-mini"
+              title={`${isStale ? "Data delayed" : "Latest observation"} · Updated ${formatSgtHour(sourceTimeUtc)} · Forecast ${horizonsLabel}`}
+            >
+              <span
+                className="pa-dot pa-dot-pulse"
+                style={{ background: isStale ? "var(--avail-mod)" : "var(--avail-high)" }}
+              />
               <button
                 type="button"
+                className="pa-mini-refresh"
                 onClick={fetchCore}
                 disabled={loading}
                 aria-label="Refresh availability data"
-                style={{
-                  border: "none",
-                  background: "transparent",
-                  color: "var(--text-muted)",
-                  padding: 2,
-                }}
+                title="Refresh availability data"
               >
-                <RefreshCw size={12} />
+                <RefreshCw size={12} className={loading ? "spin" : ""} />
               </button>
             </div>
-            <div>Updated {formatSgtHour(sourceTimeUtc)}</div>
-            <div style={{ color: "var(--forecast)" }}>
-              Forecast {horizonsLabel} · {formatSgtHour(forecastMeta?.target_slot_sgt)}
+          ) : (
+            <div className="pa-freshness-box num">
+              <div className="pa-status-row">
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "var(--text)" }}>
+                  <span
+                    className="pa-dot pa-dot-pulse"
+                    style={{ background: isStale ? "var(--avail-mod)" : "var(--avail-high)" }}
+                  />
+                  {isStale ? "Data delayed" : "Latest observation"}
+                </span>
+                <button
+                  type="button"
+                  className="pa-mini-refresh"
+                  onClick={fetchCore}
+                  disabled={loading}
+                  aria-label="Refresh availability data"
+                  title="Refresh availability data"
+                >
+                  <RefreshCw size={12} className={loading ? "spin" : ""} />
+                </button>
+              </div>
+              <div>Updated {formatSgtHour(sourceTimeUtc)}</div>
+              <div style={{ color: "var(--forecast)" }}>
+                Forecast {horizonsLabel} · {formatSgtHour(forecastMeta?.target_slot_sgt)}
+              </div>
+              <div style={{ fontSize: 10.5, color: "var(--text-subtle)" }}>
+                {forecastMeta?.model_type ?? "LightGBM"} ·{" "}
+                {cohortCount ? `${cohortCount.toLocaleString()} cohort` : `${carparks.length.toLocaleString()} lots`}
+              </div>
             </div>
-            <div style={{ fontSize: 10.5, color: "var(--text-subtle)" }}>
-              {forecastMeta?.model_type ?? "LightGBM"} ·{" "}
-              {cohortCount ? `${cohortCount.toLocaleString()} cohort` : `${carparks.length.toLocaleString()} lots`}
-            </div>
-          </div>
+          )}
         </div>
       </aside>
 

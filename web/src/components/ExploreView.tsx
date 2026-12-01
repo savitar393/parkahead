@@ -13,6 +13,8 @@ import {
   Car,
   Bike,
   Truck,
+  PanelRightClose,
+  PanelRightOpen,
 } from "lucide-react";
 import type {
   CarparkItem,
@@ -95,6 +97,7 @@ export function ExploreView({
   const [weights, setWeights] = useState<RecommendationWeights>(WEIGHT_PRESETS.balanced);
   const [vehicle, setVehicle] = useState<VehicleLotType>("C");
   const [showFilters, setShowFilters] = useState(false);
+  const [listCollapsed, setListCollapsed] = useState(false);
 
   const [radiusM, setRadiusM] = useState(1500);
   const [carparkType, setCarparkType] = useState("");
@@ -241,38 +244,59 @@ export function ExploreView({
   const supportedHorizons = (forecastMeta?.supported_horizons_hours ?? [1, 2, 3]) as ForecastHorizon[];
 
   return (
-    <div className={`explore-shell ${selectedCarpark ? "has-detail" : ""}`}>
-      <CarparkMap
-        items={mapItems}
-        selectedId={selectedId}
-        anchor={anchor}
-        radiusM={radiusM}
-        mode={mode}
-        horizon={horizon}
-        supportedHorizons={supportedHorizons}
-        vehicle={vehicle}
-        searchText={searchText}
-        onSearchTextChange={onSearchTextChange}
-        onSearchSubmit={handleMapSearchSubmit}
-        onSelectAnchor={(nextAnchor, label) => {
-          onSearchTextChange(label);
-          onAnchorChange(nextAnchor);
-        }}
-        onClearAnchor={() => {
-          onSearchTextChange("");
-          onAnchorChange(null);
-        }}
-        onModeChange={onModeChange}
-        onHorizonChange={onHorizonChange}
-        onSelect={onSelectId}
-      />
+    <div
+      className={`explore-shell ${selectedCarpark ? "has-detail" : ""} ${
+        listCollapsed ? "list-collapsed" : ""
+      }`}
+    >
+      <div className="explore-map-wrap">
+        <CarparkMap
+          items={mapItems}
+          selectedId={selectedId}
+          anchor={anchor}
+          radiusM={radiusM}
+          mode={mode}
+          horizon={horizon}
+          supportedHorizons={supportedHorizons}
+          vehicle={vehicle}
+          searchText={searchText}
+          onSearchTextChange={onSearchTextChange}
+          onSearchSubmit={handleMapSearchSubmit}
+          onSelectAnchor={(nextAnchor, label) => {
+            onSearchTextChange(label);
+            onAnchorChange(nextAnchor);
+          }}
+          onClearAnchor={() => {
+            onSearchTextChange("");
+            onAnchorChange(null);
+          }}
+          onModeChange={onModeChange}
+          onHorizonChange={onHorizonChange}
+          onSelect={onSelectId}
+        />
+        {listCollapsed && (
+          <button
+            type="button"
+            className="map-expand-list-btn num"
+            onClick={() => setListCollapsed(false)}
+            aria-label="Expand recommended parking list"
+            title="Show parking list"
+          >
+            <PanelRightOpen size={14} /> Show list ({ranked.length.toLocaleString()})
+          </button>
+        )}
+      </div>
 
-      {/* Smart Recommendations & Results Panel */}
-      <aside className="results-panel" aria-label="Recommended parking list">
+      {/* Smart Recommendations & Results Panel (Shrinkable) */}
+      <aside
+        className={`results-panel ${listCollapsed ? "collapsed" : ""}`}
+        aria-label="Recommended parking list"
+        aria-hidden={listCollapsed}
+      >
         <div className="results-header">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-            <div>
-              <h2 style={{ fontSize: 15, fontWeight: 700 }}>
+            <div style={{ minWidth: 0 }}>
+              <h2 style={{ fontSize: 15, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {anchor ? `Near ${anchor.label}` : "Recommended Parking"}
               </h2>
               <div style={{ fontSize: 12, color: "var(--text-muted)" }} className="num">
@@ -286,15 +310,26 @@ export function ExploreView({
                   : "Ranked by latest observation"}
               </div>
             </div>
-            <button
-              type="button"
-              className={`btn-secondary ${showFilters || activeFilterCount > 0 ? "active-lime" : ""}`}
-              style={{ padding: "6px 10px", fontSize: 12 }}
-              onClick={() => setShowFilters((v) => !v)}
-            >
-              <SlidersHorizontal size={13} /> Filters
-              {activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
-            </button>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+              <button
+                type="button"
+                className={`btn-secondary ${showFilters || activeFilterCount > 0 ? "active-lime" : ""}`}
+                style={{ padding: "6px 10px", fontSize: 12 }}
+                onClick={() => setShowFilters((v) => !v)}
+              >
+                <SlidersHorizontal size={13} /> Filters
+                {activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+              </button>
+              <button
+                type="button"
+                className="pa-collapse-btn results-collapse-btn"
+                onClick={() => setListCollapsed(true)}
+                aria-label="Collapse recommended parking list"
+                title="Collapse parking list"
+              >
+                <PanelRightClose size={15} />
+              </button>
+            </div>
           </div>
 
           <div className="vehicle-row" role="group" aria-label="Vehicle lot type">

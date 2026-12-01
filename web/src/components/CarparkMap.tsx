@@ -125,7 +125,19 @@ export function CarparkMap({
     markersLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
 
+    // Smoothly keep Leaflet tiles & canvas heatmap synced frame-by-frame during sidebar collapse/expand
+    let rafId = 0;
+    const ro = new ResizeObserver(() => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        map.invalidateSize({ animate: false, pan: false });
+      });
+    });
+    ro.observe(containerRef.current);
+
     return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      ro.disconnect();
       map.remove();
       mapRef.current = null;
     };
