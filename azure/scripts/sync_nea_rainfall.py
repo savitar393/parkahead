@@ -22,10 +22,10 @@ SGT = timezone(timedelta(hours=8))
 RAINFALL_URL = "https://api.data.gov.sg/v1/environment/rainfall"
 
 
-def fetch_day_hourly_rainfall(day_str: str) -> dict[str, dict[str, float | int]]:
-    """Return {hour_slot_sgt_iso: {rainfall_island_mean_mm, rainfall_max_mm, is_raining, readings_count}}."""
+def fetch_day_hourly_rainfall(day_str: str) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, float]]]:
+    """Return ({hour_slot_sgt_iso: {... 'station_mm': {sid: mm}}}, {sid: {'lat': ..., 'lon': ...}})."""
     url = f"{RAINFALL_URL}?date={day_str}"
-    req = Request(url, headers={"Accept": "application/json", "User-Agent": "HDBParkingLot/2.0"})
+    req = Request(url, headers={"Accept": "application/json", "User-Agent": "HDBParkingLot/3.0"})
     raw = None
     for attempt in range(3):
         try:
@@ -34,11 +34,26 @@ def fetch_day_hourly_rainfall(day_str: str) -> dict[str, dict[str, float | int]]
             break
         except Exception:
             if attempt == 2:
-                return {}
+                return {}, {}
             time.sleep(1.0 * (attempt + 1))
 
     if not isinstance(raw, dict):
-        return {}
+        return {}, {}
+
+    stations_meta: dict[str, dict[str, float]] = {}
+    for st in (raw.get("metadata") or {}).get("stations") or []:
+        sid = st.get("id")
+        loc = st.get("location") or {}
+        lat = loc.get("latitude")
+        lon = loc.get("longitude")
+        if sid is not None and lat is not None and lon is not None:
+            try:
+                stations_meta[str(sid)] = {
+                    "lat": round(float(lat), 5),
+                    "lon": round(float(lon), 5),
+                }
+            except (TypeError, ValueError):
+                pass
 
     # Accumulate per SGT hour: sum of station readings across 5-min ticks -> hourly mm per station
     hour_station_totals: dict[str, dict[str, float]] = {}
@@ -74,7 +89,7 @@ def fetch_day_hourly_rainfall(day_str: str) -> dict[str, dict[str, float | int]]
                 continue
             bucket[str(sid)] = bucket.get(str(sid), 0.0) + fval
 
-    out: dict[str, dict[str, float | int]] = {}
+    out: dict[str, dict[str, Any]] = {}
     for skey, st_map in hour_station_totals.items():
         if not st_map:
             continue
@@ -83,6 +98,8 @@ def fetch_day_hourly_rainfall(day_str: str) -> dict[str, dict[str, float | int]]
         max_mm = max(vals)
         raining_stations = sum(1 for v in vals if v >= 0.2)
         is_raining = 1 if (mean_mm >= 0.2 or max_mm >= 1.0) else 0
+        # Keep compact nonzero per-station hourly mm (stations not listed recorded 0.0 mm)
+        nonzero_mm = {sid: round(mm, 2) for sid, mm in st_map.items() if mm > 0.0}
         out[skey] = {
             "rainfall_island_mean_mm": round(mean_mm, 4),
             "rainfall_max_mm": round(max_mm, 4),
@@ -90,8 +107,9 @@ def fetch_day_hourly_rainfall(day_str: str) -> dict[str, dict[str, float | int]]
             "raining_stations": raining_stations,
             "station_count": len(vals),
             "ticks": hour_tick_counts.get(skey, 0),
+            "station_mm": nonzero_mm,
         }
-    return out
+    return out, stations_meta
 
 
 def main() -> None:
@@ -113,31 +131,38 @@ def main() -> None:
 
     print(f"Fetching NEA 5-min rainfall for {len(days)} days ({args.start_date}..{args.end_date})...")
     hourly: dict[str, dict[str, Any]] = {}
+    stations: dict[str, dict[str, float]] = {}
     failed_days: list[str] = []
     with ThreadPoolExecutor(max_workers=6) as pool:
         futs = {pool.submit(fetch_day_hourly_rainfall, d): d for d in days}
         for fut in as_completed(futs):
             d = futs[fut]
-            res = fut.result()
+            res, st_meta = fut.result()
             if not res:
                 failed_days.append(d)
             else:
                 hourly.update(res)
+                stations.update(st_meta)
 
     raining_hours = sum(1 for v in hourly.values() if v.get("is_raining") == 1)
     doc = {
-        "schema_version": 1,
+        "schema_version": 2,
         "source_url": RAINFALL_URL,
         "generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "start_date_sgt": args.start_date,
         "end_date_sgt": args.end_date,
         "total_hours": len(hourly),
         "raining_hours": raining_hours,
+        "station_locations_count": len(stations),
+        "stations": dict(sorted(stations.items())),
         "failed_days": sorted(failed_days),
         "hourly": dict(sorted(hourly.items())),
     }
     payload = json.dumps(doc, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    print(f"Aggregated {len(hourly)} hourly rainfall slots ({raining_hours} raining hours, {len(failed_days)} failed days).")
+    print(
+        f"Aggregated {len(hourly)} hourly rainfall slots ({raining_hours} raining hours, "
+        f"{len(stations)} NEA station coordinates, {len(failed_days)} failed days)."
+    )
 
     if args.local_out:
         Path(args.local_out).write_bytes(payload)

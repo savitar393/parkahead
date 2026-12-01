@@ -23,6 +23,9 @@ import numpy as np
 from enrichment import (
     ENRICHMENT_FEATURES,
     SGT,
+    SPATIAL_V3_FEATURES,
+    build_carpark_neighbor_map,
+    compute_spatial_spillover_for_slot,
     enrich_feature_row,
     format_prediction_explanation,
 )
@@ -37,7 +40,8 @@ FALLBACK_CANDIDATE_MANIFEST = (
 )
 FORECAST_LATEST_BLOB = "forecasts/latest.json"
 
-_ENRICHMENT_SET = set(ENRICHMENT_FEATURES)
+_ENRICHMENT_SET = set(ENRICHMENT_FEATURES) | set(SPATIAL_V3_FEATURES)
+_SPATIAL_SET = set(SPATIAL_V3_FEATURES)
 _LOCK = threading.Lock()
 _CACHED_MODEL: dict[str, Any] = {}
 
@@ -214,9 +218,15 @@ def score_feature_cache(
     cohort: set[str] = bundle["cohort"]
     aux: dict[str, Any] = bundle.get("auxiliary_estimators") or {}
     needs_enrichment = any(col in _ENRICHMENT_SET for col in features_order)
+    needs_spatial = any(col in _SPATIAL_SET for col in features_order)
 
     all_carparks: dict[str, dict[str, Any]] = feature_cache_doc.get("carparks", {})
     target_ids = carpark_ids if carpark_ids is not None else sorted(all_carparks.keys())
+
+    spillover_map: dict[str, tuple[float, float]] = {}
+    if needs_spatial and catalog:
+        neighbor_map = build_carpark_neighbor_map(catalog, k=3, max_distance_m=1500.0)
+        spillover_map = compute_spatial_spillover_for_slot(all_carparks, neighbor_map)
 
     input_sgt_str = feature_cache_doc.get("input_slot_sgt")
     try:
@@ -241,7 +251,13 @@ def score_feature_cache(
         if feat is None:
             continue
         row = (
-            enrich_feature_row(feat, meta=(catalog or {}).get(cp), slot_dt=input_slot_dt, weather=weather)
+            enrich_feature_row(
+                feat,
+                meta=(catalog or {}).get(cp),
+                slot_dt=input_slot_dt,
+                weather=weather,
+                spillover=spillover_map.get(cp),
+            )
             if needs_enrichment
             else feat
         )

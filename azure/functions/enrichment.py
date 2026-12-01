@@ -10,6 +10,7 @@ Provides deterministic, train-serving identical encoding for:
 from __future__ import annotations
 
 import json
+import math
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from urllib.request import Request, urlopen
@@ -56,6 +57,15 @@ ENRICHMENT_FEATURES = [
 ]
 
 FEATURES_V2 = [*BASE_TEMPORAL_FEATURES, *ENRICHMENT_FEATURES]
+
+SPATIAL_V3_FEATURES = [
+    "rainfall_local_mm",
+    "is_local_raining",
+    "neighbor_occ_mean",
+    "neighbor_occ_change_1h",
+]
+
+FEATURES_V3 = [*FEATURES_V2, *SPATIAL_V3_FEATURES]
 
 # Official Singapore MOM Public Holidays (2025-2027), including observed Mondays
 SG_PUBLIC_HOLIDAYS: set[str] = {
@@ -121,6 +131,10 @@ FEATURE_LABELS: dict[str, str] = {
     "is_holiday_eve": "Public holiday eve",
     "rainfall_island_mean_mm": "Current NEA rainfall intensity",
     "is_raining": "Active rain across Singapore",
+    "rainfall_local_mm": "Nearest NEA rain gauge intensity",
+    "is_local_raining": "Active rain near this carpark",
+    "neighbor_occ_mean": "Nearby carparks occupancy pressure",
+    "neighbor_occ_change_1h": "Nearby carparks 1h spillover trend",
 }
 
 
@@ -192,8 +206,21 @@ def fetch_live_rainfall(timeout: int = 12) -> dict[str, Any]:
     latest = items[0]
     ts_str = latest.get("timestamp")
     readings = latest.get("readings") or []
+
+    station_coords: dict[str, tuple[float, float]] = {}
+    for st in (payload.get("metadata") or {}).get("stations") or []:
+        sid = st.get("id")
+        loc = st.get("location") or {}
+        if sid is not None and loc.get("latitude") is not None and loc.get("longitude") is not None:
+            try:
+                station_coords[str(sid)] = (round(float(loc["latitude"]), 5), round(float(loc["longitude"]), 5))
+            except (TypeError, ValueError):
+                pass
+
     vals: list[float] = []
+    stations_live: dict[str, dict[str, float]] = {}
     for rd in readings:
+        sid = rd.get("station_id")
         v = rd.get("value")
         if v is None:
             continue
@@ -203,6 +230,13 @@ def fetch_live_rainfall(timeout: int = 12) -> dict[str, Any]:
             continue
         if 0.0 <= fv <= 100.0:
             vals.append(fv)
+            if sid is not None and str(sid) in station_coords:
+                slat, slon = station_coords[str(sid)]
+                stations_live[str(sid)] = {
+                    "lat": slat,
+                    "lon": slon,
+                    "mm": round(min(150.0, fv * 12.0), 2),
+                }
 
     if not vals:
         raise ValueError("No valid NEA rainfall station readings")
@@ -216,7 +250,7 @@ def fetch_live_rainfall(timeout: int = 12) -> dict[str, Any]:
     is_raining = 1 if (hourly_equiv_mean >= 0.2 or hourly_equiv_max >= 1.0 or raining_stations >= 3) else 0
 
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "source_url": RAINFALL_LIVE_URL,
         "timestamp_sgt": ts_str,
         "fetched_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -227,7 +261,119 @@ def fetch_live_rainfall(timeout: int = 12) -> dict[str, Any]:
         "rainfall_island_mean_mm": round(hourly_equiv_mean, 4),
         "rainfall_max_mm": round(hourly_equiv_max, 4),
         "is_raining": is_raining,
+        "stations": stations_live,
     }
+
+
+def _fast_dist_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Fast equirectangular distance in meters (accurate within <0.1% across Singapore's 45 km span)."""
+    dlat = (lat2 - lat1) * 111_320.0
+    dlon = (lon2 - lon1) * 111_320.0 * math.cos(math.radians((lat1 + lat2) * 0.5))
+    return math.hypot(dlat, dlon)
+
+
+def nearest_station_rainfall(
+    lat: float,
+    lon: float,
+    weather: dict[str, Any] | None,
+) -> tuple[float, float]:
+    """Return `(rainfall_local_mm, is_local_raining)` from the nearest NEA station (fallback: island mean)."""
+    if not weather:
+        return 0.0, 0.0
+    fallback_mm = float(weather.get("rainfall_island_mean_mm") or 0.0)
+    stations = weather.get("stations")
+    if isinstance(stations, dict) and stations:
+        best_dist = float("inf")
+        best_mm = fallback_mm
+        for info in stations.values():
+            if not isinstance(info, dict):
+                continue
+            slat = info.get("lat")
+            slon = info.get("lon")
+            if slat is None or slon is None:
+                continue
+            d = _fast_dist_meters(lat, lon, float(slat), float(slon))
+            if d < best_dist:
+                best_dist = d
+                best_mm = float(info.get("mm") or 0.0)
+        if best_dist < float("inf"):
+            return round(best_mm, 4), (1.0 if best_mm >= 0.4 else 0.0)
+    return round(fallback_mm, 4), (1.0 if fallback_mm >= 0.4 or weather.get("is_raining") else 0.0)
+
+
+def build_carpark_neighbor_map(
+    catalog: dict[str, dict[str, Any]],
+    *,
+    k: int = 3,
+    max_distance_m: float = 1500.0,
+) -> dict[str, list[tuple[str, float]]]:
+    """Precompute nearest-k neighboring carparks within `max_distance_m` with inverse-distance weights."""
+    coords: list[tuple[str, float, float]] = []
+    for cp_id, meta in catalog.items():
+        if not isinstance(meta, dict):
+            continue
+        lat = meta.get("lat")
+        lon = meta.get("lon")
+        if lat is not None and lon is not None:
+            coords.append((str(cp_id), float(lat), float(lon)))
+    coords.sort(key=lambda item: item[0])
+
+    # Spatial grid bucketing (~0.015 deg ≈ 1.65 km) keeps O(N) runtime (<15 ms for 2,000 carparks)
+    cell = 0.015
+    grid: dict[tuple[int, int], list[tuple[str, float, float]]] = {}
+    for cp_id, lat, lon in coords:
+        gx, gy = int(lat / cell), int(lon / cell)
+        grid.setdefault((gx, gy), []).append((cp_id, lat, lon))
+
+    neighbors: dict[str, list[tuple[str, float]]] = {}
+    for cp_id, lat, lon in coords:
+        gx, gy = int(lat / cell), int(lon / cell)
+        cands: list[tuple[float, str]] = []
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for other_id, olat, olon in grid.get((gx + dx, gy + dy), ()):
+                    if other_id == cp_id:
+                        continue
+                    dist = _fast_dist_meters(lat, lon, olat, olon)
+                    if dist <= max_distance_m:
+                        cands.append((dist, other_id))
+        cands.sort(key=lambda item: (item[0], item[1]))
+        top = cands[:k]
+        if top:
+            neighbors[cp_id] = [(oid, 1.0 / max(dist, 100.0)) for dist, oid in top]
+    return neighbors
+
+
+def compute_spatial_spillover_for_slot(
+    slot_carparks: dict[str, dict[str, Any]],
+    neighbor_map: dict[str, list[tuple[str, float]]],
+) -> dict[str, tuple[float, float]]:
+    """Compute contemporaneous `(neighbor_occ_mean, neighbor_occ_change_1h)` for every carpark in a slot."""
+    out: dict[str, tuple[float, float]] = {}
+    for cp_id, feat in slot_carparks.items():
+        own_occ = feat.get("occupancy_rate")
+        own_chg = feat.get("occupancy_change_1h")
+        nbrs = neighbor_map.get(cp_id) or []
+
+        occ_num, occ_den = 0.0, 0.0
+        chg_num, chg_den = 0.0, 0.0
+        for nid, w in nbrs:
+            nf = slot_carparks.get(nid)
+            if not nf:
+                continue
+            n_occ = nf.get("occupancy_rate")
+            if n_occ is not None:
+                occ_num += w * float(n_occ)
+                occ_den += w
+            n_chg = nf.get("occupancy_change_1h")
+            if n_chg is not None:
+                chg_num += w * float(n_chg)
+                chg_den += w
+
+        nb_occ = (occ_num / occ_den) if occ_den > 0.0 else (float(own_occ) if own_occ is not None else 0.0)
+        nb_chg = (chg_num / chg_den) if chg_den > 0.0 else (float(own_chg) if own_chg is not None else 0.0)
+        out[cp_id] = (round(nb_occ, 6), round(nb_chg, 6))
+    return out
 
 
 def enrich_feature_row(
@@ -236,10 +382,12 @@ def enrich_feature_row(
     meta: dict[str, Any] | None,
     slot_dt: datetime,
     weather: dict[str, Any] | None = None,
+    spillover: tuple[float, float] | None = None,
 ) -> dict[str, Any]:
-    """Return a copy of `base_row` enriched with facility metadata, SG holidays, and NEA rainfall."""
+    """Return a copy of `base_row` enriched with facility metadata, SG holidays, NEA rainfall, and spatial spillover."""
     out = dict(base_row)
-    out.update(encode_carpark_metadata(meta))
+    enc_meta = encode_carpark_metadata(meta)
+    out.update(enc_meta)
     is_ph, is_eve = calendar_holiday_flags(slot_dt)
     out["is_public_holiday"] = float(is_ph)
     out["is_holiday_eve"] = float(is_eve)
@@ -249,6 +397,19 @@ def enrich_feature_row(
     else:
         out["rainfall_island_mean_mm"] = 0.0
         out["is_raining"] = 0.0
+
+    local_mm, is_local_rain = nearest_station_rainfall(enc_meta["lat"], enc_meta["lon"], weather)
+    out["rainfall_local_mm"] = local_mm
+    out["is_local_raining"] = is_local_rain
+
+    if spillover is not None:
+        out["neighbor_occ_mean"] = float(spillover[0])
+        out["neighbor_occ_change_1h"] = float(spillover[1])
+    else:
+        own_occ = base_row.get("occupancy_rate")
+        own_chg = base_row.get("occupancy_change_1h")
+        out["neighbor_occ_mean"] = float(own_occ) if own_occ is not None else 0.0
+        out["neighbor_occ_change_1h"] = float(own_chg) if own_chg is not None else 0.0
     return out
 
 

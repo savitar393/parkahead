@@ -837,3 +837,189 @@ def test_auxiliary_lot_types_parsing_and_api_exposure():
     det_code, det = handle_carpark_detail(serving, "A1")
     assert det_code == 200
     assert det["lots_by_type"]["H"]["lots_available"] == 4
+
+
+def test_v3_nearest_station_rainfall_and_spatial_spillover_parity():
+    from enrichment import (
+        BASE_TEMPORAL_FEATURES,
+        FEATURES_V3,
+        build_carpark_neighbor_map,
+        compute_spatial_spillover_for_slot,
+        nearest_station_rainfall,
+    )
+
+    assert len(FEATURES_V3) == 31
+
+    # Nearest NEA station matching: West station pouring (18 mm/h), East station dry (0 mm/h)
+    weather = {
+        "rainfall_island_mean_mm": 9.0,
+        "is_raining": 1,
+        "stations": {
+            "S_WEST": {"lat": 1.333, "lon": 103.742, "mm": 18.0},
+            "S_EAST": {"lat": 1.324, "lon": 103.930, "mm": 0.0},
+        },
+    }
+    west_mm, west_rain = nearest_station_rainfall(1.334, 103.743, weather)
+    east_mm, east_rain = nearest_station_rainfall(1.325, 103.931, weather)
+    assert west_mm == _approx(18.0, abs=1e-4) and west_rain == 1.0
+    assert east_mm == _approx(0.0, abs=1e-4) and east_rain == 0.0
+
+    # Spatial spillover: A is 200m from B and 400m from C; FAR is 10km away (excluded)
+    catalog = {
+        "A": {"lat": 1.3250, "lon": 103.9300, "car_park_type": "MULTI-STOREY CAR PARK"},
+        "B": {"lat": 1.3268, "lon": 103.9300, "car_park_type": "MULTI-STOREY CAR PARK"},
+        "C": {"lat": 1.3286, "lon": 103.9300, "car_park_type": "SURFACE CAR PARK"},
+        "FAR": {"lat": 1.4250, "lon": 103.7800, "car_park_type": "SURFACE CAR PARK"},
+    }
+    nbr_map = build_carpark_neighbor_map(catalog, k=3, max_distance_m=1500.0)
+    assert [nid for nid, _ in nbr_map["A"]] == ["B", "C"]
+    assert "FAR" not in nbr_map
+
+    base_row = {f: 0.4 for f in BASE_TEMPORAL_FEATURES}
+    base_row.update({"total_lots": 200, "lots_available": 100, "occupancy_rate": 0.50, "occupancy_change_1h": 0.01})
+    slot_cps = {
+        "A": dict(base_row),
+        "B": {**base_row, "occupancy_rate": 0.90, "occupancy_change_1h": 0.10},
+        "C": {**base_row, "occupancy_rate": 0.60, "occupancy_change_1h": -0.02},
+        "FAR": {**base_row, "occupancy_rate": 0.20, "occupancy_change_1h": -0.05},
+    }
+    spill = compute_spatial_spillover_for_slot(slot_cps, nbr_map)
+    # B is 2x closer than C, so weighted mean should be (2*0.90 + 1*0.60) / 3 = 0.80
+    assert spill["A"][0] == _approx(0.80, abs=0.01)
+    assert spill["A"][1] == _approx((2 * 0.10 + 1 * -0.02) / 3, abs=0.01)
+    # Isolated FAR falls back cleanly to its own occupancy & change
+    assert spill["FAR"] == (0.20, -0.05)
+
+    # End-to-end scoring with a 31-feature v3 bundle
+    bundle_v3 = {
+        "model_version": "v3-test",
+        "model_type": "LightGBM",
+        "model_format": "lightgbm_txt",
+        "estimator": _StubV2Booster(delta=0.03),
+        "auxiliary_estimators": {},
+        "supported_horizons_hours": [1],
+        "features": list(FEATURES_V3),
+        "cohort": {"A", "B", "C"},
+    }
+    fc = {
+        "input_slot_sgt": "2026-12-01T15:00:00+08:00",
+        "input_slot_utc": "2026-12-01T07:00:00+00:00",
+        "target_slot_sgt": "2026-12-01T16:00:00+08:00",
+        "target_slot_utc": "2026-12-01T08:00:00+00:00",
+        "carparks": slot_cps,
+    }
+    out = score_feature_cache(fc, bundle_v3, catalog=catalog, weather=weather)
+    assert out["scored_count"] == 4
+    assert out["predictions"]["A"]["predicted_occupancy_rate"] == _approx(0.53, abs=1e-4)
+
+
+def test_telegram_bot_webhook_commands_and_secret_validation():
+    import os
+    from telegram_bot import estimate_hdb_fee_2h, handle_telegram_webhook, parse_park_command
+
+    clear_caches()
+    assert parse_park_command("/start") == {"command": "help"}
+    parsed = parse_park_command("/park SGH sheltered 2h cheap")
+    assert parsed == {
+        "command": "park",
+        "query": "SGH",
+        "sheltered": True,
+        "cheapest": True,
+        "horizon": 2,
+    }
+
+    state_blob = "current_availability/state_tg.json"
+    serving = _FakeContainerClient("serving_tg", {
+        CURRENT_POINTER_BLOB: json.dumps({
+            "source_time_utc": "2026-12-01T07:00:00+00:00",
+            "version_blob": state_blob,
+            "carparks": 2,
+        }).encode(),
+        state_blob: json.dumps({
+            "carparks": {
+                "DUXM": {"total_lots": 500, "lots_available": 180, "event_time_utc": "2026-12-01T07:00:00+00:00"},
+                "SURF": {"total_lots": 100, "lots_available": 40, "event_time_utc": "2026-12-01T07:00:00+00:00"},
+            }
+        }).encode(),
+        CATALOG_BLOB: json.dumps({
+            "carparks": {
+                "DUXM": {
+                    "address": "BLK 1 CANTONMENT ROAD",
+                    "lat": 1.2768,
+                    "lon": 103.8412,
+                    "car_park_type": "MULTI-STOREY CAR PARK",
+                    "free_parking": "SUN & PH FR 7AM-10.30PM",
+                    "night_parking": "YES",
+                },
+                "SURF": {
+                    "address": "OPEN SURFACE NEAR SGH",
+                    "lat": 1.2795,
+                    "lon": 103.8365,
+                    "car_park_type": "SURFACE CAR PARK",
+                    "free_parking": "NO",
+                    "night_parking": "NO",
+                },
+            }
+        }).encode(),
+        FORECAST_LATEST_BLOB: json.dumps({
+            "input_slot_sgt": "2026-12-01T15:00:00+08:00",
+            "target_slot_sgt": "2026-12-01T16:00:00+08:00",
+            "target_slot_utc": "2026-12-01T08:00:00+00:00",
+            "predictions": {
+                "DUXM": {
+                    "predicted_occupancy_rate": 0.62,
+                    "estimated_available_lots": 190,
+                    "confidence_band": {"occupancy_p10": 0.55, "occupancy_p90": 0.70, "available_lots_low": 150, "available_lots_high": 225, "interval_width_pp": 15.0},
+                    "horizons": {
+                        "2h": {
+                            "horizon_hours": 2,
+                            "predicted_occupancy_rate": 0.60,
+                            "estimated_available_lots": 200,
+                            "confidence_band": {"occupancy_p10": 0.52, "occupancy_p90": 0.68, "available_lots_low": 160, "available_lots_high": 240, "interval_width_pp": 16.0},
+                        }
+                    },
+                }
+            },
+        }).encode(),
+    })
+
+    # Sunday fee check -> FREE (Sun/PH) for DUXM
+    sun_dt = datetime(2026, 12, 6, 3, 0, tzinfo=timezone.utc)  # 11:00 SGT Sun
+    fee_sun, label_sun = estimate_hdb_fee_2h(
+        {"lat": 1.2768, "lon": 103.8412, "free_parking": "SUN & PH FR 7AM-10.30PM"}, sun_dt
+    )
+    assert fee_sun == 0.0 and "FREE" in label_sun
+
+    # Webhook query `/park SGH sheltered 2h` filters out SURF and returns DUXM with Safe Bet & Maps link
+    code, res = handle_telegram_webhook(
+        serving,
+        {"message": {"chat": {"id": 12345}, "text": "/park SGH sheltered 2h"}},
+        send_reply=False,
+        now_utc=datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc),
+    )
+    assert code == 200 and res["ok"] is True
+    assert "DUXM" in res["reply_text"]
+    assert "SURF" not in res["reply_text"]
+    assert "Safe Bet" in res["reply_text"]
+    assert "maps.google.com" in res["reply_text"]
+
+    # Webhook secret validation
+    prev = os.environ.get("TELEGRAM_WEBHOOK_SECRET")
+    try:
+        os.environ["TELEGRAM_WEBHOOK_SECRET"] = "test-secret-xyz"
+        c401, _ = handle_telegram_webhook(
+            serving, {"message": {"chat": {"id": 1}, "text": "/start"}}, headers={"X-Telegram-Bot-Api-Secret-Token": "wrong"}
+        )
+        assert c401 == 401
+        c200, r200 = handle_telegram_webhook(
+            serving,
+            {"message": {"chat": {"id": 1}, "text": "/start"}},
+            headers={"X-Telegram-Bot-Api-Secret-Token": "test-secret-xyz"},
+            send_reply=False,
+        )
+        assert c200 == 200 and "ParkAhead" in r200["reply_text"]
+    finally:
+        if prev is None:
+            os.environ.pop("TELEGRAM_WEBHOOK_SECRET", None)
+        else:
+            os.environ["TELEGRAM_WEBHOOK_SECRET"] = prev

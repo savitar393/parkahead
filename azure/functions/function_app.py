@@ -364,6 +364,24 @@ def http_model_health(req: func.HttpRequest) -> func.HttpResponse:
         return _json_response({"error": "model_not_found", "detail": str(exc)}, status_code=404)
 
 
+@app.route(route="telegram/webhook", methods=["POST", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
+def http_telegram_webhook(req: func.HttpRequest) -> func.HttpResponse:
+    if req.method == "OPTIONS":
+        return func.HttpResponse(status_code=204, headers=_cors_headers())
+    from telegram_bot import handle_telegram_webhook
+
+    try:
+        payload = req.get_json()
+    except ValueError:
+        return _json_response({"ok": False, "error": "invalid_json"}, status_code=400)
+    status, body = handle_telegram_webhook(
+        storage_container("serving"),
+        payload,
+        headers=dict(req.headers),
+    )
+    return _json_response(body, status_code=status, cache_max_age=0)
+
+
 # ---------------------------------------------------------------------------
 # Protected Operations HTTP endpoints (Function-key auth for ADF / Admin)
 # ---------------------------------------------------------------------------
