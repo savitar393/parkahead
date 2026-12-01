@@ -47,10 +47,11 @@ Sistem ini mengambil data resmi ketersediaan parkir HDB setiap 5 menit, memperka
 
 ### Kapabilitas Utama
 
-- **Lakehouse Medallion Berbasis Event di ADLS Gen2:** Mengambil snapshot `api.data.gov.sg` setiap 5 menit ke kontainer Bronze JSON, memicu normalisasi Silver lewat Event Grid dan Storage Queue, memelihara cache fitur bergulir 169 jam, serta mengompaksi event Silver harian ke Snappy Parquet (`gold/live_incremental/`) tanpa membangunkan Synapse Spark.
-- **LightGBM v2 Full-Island Multi-Horizon:** Sembilan booster LightGBM (total `9,21 MB`) dilatih pada kohort dinamis `1.540` carpark di seluruh Singapura (mengecualikan sensor macet secara ketat pada split training) menggunakan `27` fitur lintas domain, menghasilkan prediksi titik `+1h`, `+2h`, dan `+3h` disertai pita kepercayaan 80% (`P10` hingga `P90`) yang monotonik serta penjelasan TreeSHAP (`pred_contrib=True`).
+- **Lakehouse Medallion Berbasis Event di ADLS Gen2:** Mengambil snapshot `api.data.gov.sg` setiap 5 menit ke kontainer Bronze JSON dan menormalisasi event Silver lewat Event Grid dan Storage Queue. Memelihara cache fitur bergulir 169 jam untuk Mobil (`C`) serta cache sidecar khusus untuk Motor (`Y`) dan Kendaraan Berat (`H`), mengompaksi Snappy Parquet harian (`gold/live_incremental/`) tanpa membangunkan Synapse Spark, dan mengarsipkan snapshot lalu lintas LTA per jam (`bronze/traffic_live/`) untuk eksperimen model v4 berbasis kemacetan.
+- **Ensemble LightGBM Multi-Kendaraan dan Multi-Horizon:** Bundel 9 booster LightGBM terpisah memprediksi okupansi `+1h`, `+2h`, dan `+3h` beserta pita kepercayaan 80% (`P10` hingga `P90`) dan penjelasan TreeSHAP (`pred_contrib=True`) untuk Mobil (`C`, `1.540` carpark dinamis), Motor (`Y`, `10` carpark EPS dinamis), serta Kendaraan Berat (`H`, `4` carpark EPS dinamis). Sensor statis dan alokasi musiman dikecualikan pada split training dan ditandai secara transparan saat inferensi.
+- **Analitik Perencana Kota dan Lalu Lintas LTA Live:** Mengintegrasikan LTA DataMall `v4/TrafficSpeedBands` (~12.000 ruas jalan), `TrafficIncidents` live, serta kepadatan GPS taksi `data.gov.sg`. Menghadirkan layer peta `Traffic` interaktif dan workbench `Insights -> Urban Planner & Traffic` yang mencakup hotspot pencarian parkir vs kemacetan, rekomendasi lokasi EV Charger (Singapore Green Plan 2030), audit kapasitas lahan, pasangan relaksasi tarif dinamis, antrean perawatan sensor IoT dengan ekspor CSV, dan simulator skenario cruising/CO2.
 - **MLOps Closed-Loop dan Gerbang Drift 3-Tier:** Mengevaluasi MAE/RMSE live prospektif, Input PSI bergulir 24 jam yang tahan siklus diurnal, Prediction PSI, dan usia model 7 hari dengan penjaga cooldown 48 jam. Azure Data Factory menjalankan pemeriksaan terjadwal harian (`02:30 SGT`) dan hanya mengirim job retraining Azure ML scale-to-zero jika gerbang drift terpicu.
-- **Dashboard ParkAhead React / PWA:** Peta interaktif OneMap mode gelap dengan pilihan horizon `Now | +1h | +2h | +3h`, filter pengemudi (beratap/sheltered, tinggi gantry minimum, parkir gratis Minggu/Hari Libur, parkir malam, penyembunyian otomatis sensor macet), estimasi waktu tempuh jalan OSRM, grafik pita kepercayaan 80%, penjelasan TreeSHAP, dan panel kesehatan model MLOps.
+- **Dashboard ParkAhead React / PWA dan Telegram Companion:** Menyajikan peta OneMap mode gelap dengan sidebar yang dapat dilipat, layer Markers/Heatmap/Traffic, Time-Scrubber animasi `Now -> +1h -> +2h -> +3h`, 178 landmark Singapura terkurasi (MRT, mal, rumah sakit), pemilih jenis kendaraan (`Car C`, `Bike Y`, `Heavy H`), Estimator Tarif Resmi HDB, verdict kepercayaan `P10` hingga `P90` (`Safe Bet`, `Filling Risk`, `Likely Full`) lengkap dengan tombol `Smart Backup`, overlay akurasi Prediksi vs Aktual 24h/48h, ETA rute OSRM, serta webhook bot Telegram (`POST /api/telegram/webhook`).
 - **Kesiapan Produksi:** Autentikasi Managed Identity tanpa password di seluruh layanan Azure (`allowSharedKeyAccess: false` pada ADLS Gen2), deklarasi lengkap Azure Bicep IaC, alert Azure Monitor (kegagalan request, exception, dan henti ingest 30 menit), serta CI/CD GitHub Actions berbasis OIDC Federated Credentials.
 
 ---
@@ -88,6 +89,23 @@ LightGBM v2 menurunkan MAE validasi full-island berpasangan sebesar **10,27%** d
 | **`+2h`** | **3,45 pp** | 5,57 pp | 0,9185 | 7,51 lot | **79,79%** | 12,24 pp |
 | **`+3h`** | **4,01 pp** | 7,46 pp | 0,9011 | 9,06 lot | **79,73%** | 15,07 pp |
 
+### Model Multi-Kendaraan dan Ablasi Spasial v3
+
+Seluruh jenis kendaraan dievaluasi pada arsip 7 minggu yang sama (`2026-09-21` hingga `2026-11-08`, split kronologis 4 minggu train / 1 minggu validasi / 1 minggu test, dengan sensor statis dikecualikan secara ketat pada data training):
+
+| Jenis Kendaraan / Eksperimen | Kohort EPS Dinamis | Fitur | Test `+1h` MAE | Test `+2h` / `+3h` | Lots MAE | Test $R^2$ | Gain vs Persistence | Cakupan `P10`–`P90` | Gain Hujan NEA |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Mobil (`C`) LightGBM v2 (Aktif)** | `1.540` | `27` | **2,59 pp** | 3,45 / 4,01 pp | 5,23 lot | 0,9432 | **+25,8%** | 79,5% | 0,01% |
+| Mobil (`C`) Ablasi Spasial v3 *(Diarsipkan)* | `1.540` | `31` | 2,59 pp (`2,5908`) | — | 5,23 lot | 0,9431 | +25,7% | — | — |
+| **Motor (`Y`) LightGBM (`0519ffc5`)** | `10 / 208` (`4,8%`) | `27` | **1,97 pp** | 1,75 / 1,94 pp | 0,84 lot | 0,9668 | -25,6% | 96,0% | **3,43%** |
+| **Kendaraan Berat (`H`) LightGBM (`0519ffc5`)** | `4 / 210` (`1,9%`) | `29` | **8,15 pp** | 8,21 / 8,51 pp | 6,54 lot | 0,1186 | **+39,2%** | 86,3% | 0,31% |
+
+Temuan empiris utama:
+
+- **Gerbang Promosi Jujur untuk Spasial v3:** Penambahan curah hujan stasiun NEA terdekat dan spillover carpark tetangga (`31` fitur, run `hdb-compare-20261201T081615`, Val MAE `2,5755 pp` vs v2 `2,5743 pp`) tidak melampaui model v2 `27` fitur yang lebih sederhana, sehingga gerbang otomatis mempertahankan v2 dan mengarsipkan v3.
+- **Audit Telemetri Multi-Kendaraan HDB:** Sebanyak `95,2%` carpark Motor (`Y`) (`140` alokasi parkir musiman tetap, `23` selalu penuh, `33` selalu kosong) dan `98,1%` carpark Kendaraan Berat (`H`) (`193` selalu penuh, `9` selalu kosong, `3` alokasi musiman tetap) tidak memiliki penghitung palang per jam secara live. Saat inferensi, lokasi statis ditandai jujur sebagai `Static / season lot`.
+- **Karakteristik Spesifik Kendaraan:** Pada carpark EPS Kendaraan Berat (`H`) yang benar-benar dinamis (`Q8`, `Q88`, `BM6`, `U11`), LightGBM (`29` fitur + hujan lokal) memangkas MAE test sebesar **+39,2%** dibanding persistence. Model Motor (`Y`) menunjukkan porsi kontribusi curah hujan NEA sebesar **3,43%** (jauh lebih tinggi dibanding mobil sebesar `0,01%`), sementara persistence tetap sulit dikalahkan pada pekan test (`1,57 pp`) karena 9 dari 10 sensor motor dinamis hanya berubah beberapa kali dalam seminggu.
+
 ---
 
 ## Referensi REST API
@@ -99,14 +117,17 @@ Seluruh endpoint publik `GET` menyertakan header HTTP `ETag` lemah dan mendukung
 | Metode | Endpoint | Autentikasi | Kegunaan |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/health` | Anonim | Usia kesegaran data live, status prediksi, ringkasan cuaca, dan model aktif |
-| `GET` | `/carparks` | Anonim | Daftar carpark terfilter beserta prediksi `+1h/+2h/+3h` dan pita `P10`–`P90` (`q`, `free_parking_only`, `night_parking_only`, `sheltered_only`, `min_gantry_height`, `exclude_constant_full`, bbox) |
-| `GET` | `/carparks/{id}` | Anonim | Detail satu carpark lengkap dengan `explanation` TreeSHAP dan `data_quality_detail` |
-| `GET` | `/carparks/{id}/history` | Anonim | Deret waktu ketersediaan per jam hingga 168 jam (`hours=12\|24\|48`) dengan celah jam hilang yang dipertahankan |
+| `GET` | `/carparks` | Anonim | Daftar carpark terfilter beserta prediksi `+1h/+2h/+3h` dan pita `P10`–`P90` (`q`, `lot_type=C\|Y\|H`, `free_parking_only`, `night_parking_only`, `sheltered_only`, `min_gantry_height`, `exclude_constant_full`, bbox) |
+| `GET` | `/carparks/{id}` | Anonim | Detail satu carpark lengkap dengan `explanation` TreeSHAP, `lots_by_type` (jumlah dan prediksi `Y`/`H`), dan `data_quality_detail` |
+| `GET` | `/carparks/{id}/history` | Anonim | Deret waktu ketersediaan per jam hingga 168 jam (`hours=12\|24\|48`, `lot_type=C\|Y\|H`) beserta overlay Prediksi vs Aktual 24h/48h dan celah jam hilang |
 | `GET` | `/carparks/{id}/forecast` | Anonim | Prediksi multi-horizon, pita `P10`–`P90`, faktor TreeSHAP, dan konteks cuaca |
 | `GET` | `/alternatives` | Anonim | Carpark terdekat dengan ketersediaan lebih baik dalam `radius_m` (sensor macet dikecualikan secara default) |
 | `GET` | `/summary` | Anonim | KPI agregat pulau, cuaca NEA live, ringkasan kualitas sensor, tren 24 jam, dan analitik Gold Synapse |
-| `GET` | `/model-health` | Anonim | Metadata model aktif, metrik multi-horizon, feature importance, dan laporan drift 3-tier rolling-24h PSI |
-| `POST` | `/ops/infer-batch` | Function Key | Menjalankan inferensi batch seluruh carpark dan menyegarkan `weather/latest.json` |
+| `GET` | `/model-health` | Anonim | Metadata model Mobil (`C`) + model tambahan (`Y`/`H`), benchmark multi-horizon, feature importance, dan laporan drift 3-tier rolling-24h PSI |
+| `GET` | `/traffic` | Anonim | Ringkasan kemacetan live LTA DataMall `v4/TrafficSpeedBands`, ruas jalan padat, `TrafficIncidents`, dan kepadatan taksi pulau |
+| `GET` | `/urban-analytics` | Anonim | Analitik tata kota: hotspot kemacetan vs parkir, lokasi EV charger, audit kapasitas lahan, pasangan relaksasi tarif, armada komersial, dan antrean perawatan sensor IoT |
+| `POST` | `/telegram/webhook` | Webhook Secret | Webhook bot Telegram untuk perintah `/start` dan `/park <landmark/area> [sheltered] [1h\|2h\|3h] [cheap]` |
+| `POST` | `/ops/infer-batch` | Function Key | Menjalankan inferensi batch untuk Mobil (`C`), Motor (`Y`), dan Kendaraan Berat (`H`) serta menyegarkan `weather/latest.json` |
 | `POST` | `/ops/evaluate-drift` | Function Key | Menghitung ulang MAE prospektif, rolling-24h PSI, dan keputusan retrain 3-tier |
 
 ---
@@ -126,8 +147,8 @@ parkahead/
 ├── docs/assets/                       # Logo wordmark SVG ParkAhead & diagram arsitektur cloud
 ├── sql/                               # View smoke test Synapse dan skrip kredensial Managed Identity
 ├── src/hdb_parking/                   # Paket ingest lokal, validasi, PySpark ETL, dan ML
-├── tests/                             # Uji pipeline lokal + 14 unit test Azure Functions/ML v2
-└── web/                               # Aplikasi PWA ParkAhead (React 18 + TypeScript + Vite + Leaflet + Recharts)
+├── tests/                             # Uji pipeline lokal + 23 unit test Azure Functions/ML
+└── web/                               # Aplikasi PWA ParkAhead (React 18 + TypeScript + Vite + Leaflet + Recharts, 12 unit test)
 ```
 
 ---
@@ -181,7 +202,8 @@ az deployment group what-if -g rg-hdb-parking --template-file azure/infra/main.b
 | Komponen | Perintah (PowerShell di Windows) |
 | :--- | :--- |
 | **Deploy Azure Functions** | `.\azure\scripts\deploy_functions.ps1` |
-| **Jalankan Training Azure ML v2** | `.\azure\scripts\run_aml_train_compare.ps1 -CodeVersion 4` |
+| **Jalankan Training Mobil Azure ML v2** | `.\azure\scripts\run_aml_train_compare.ps1 -CodeVersion 5` |
+| **Jalankan Training Aux (`Y`/`H`) Azure ML** | `.\azure\scripts\run_aml_train_aux.ps1 -CodeVersion 2` |
 | **Sinkron Curah Hujan Historis NEA** | `python .\azure\scripts\sync_nea_rainfall.py` |
 | **Deploy ParkAhead ke SWA** | `npx --yes @azure/static-web-apps-cli deploy .\web\dist --deployment-token $env:SWA_TOKEN --env production` |
 
@@ -192,12 +214,16 @@ Job deploy manual pada [.github/workflows/ci.yml](.github/workflows/ci.yml) mema
 ## Keterbatasan dan Sumber Data
 
 - **Estimasi Statistik:** Prediksi okupansi (`+1h`, `+2h`, `+3h`) dan pita `P10`–`P90` mencerminkan pola historis, hari libur, serta curah hujan, bukan jaminan slot parkir atau penutupan palang mendadak.
+- **Estimasi Tarif HDB Berbasis Aturan:** Perkiraan biaya di aplikasi dihitung dari tarif resmi short-term HDB (Mobil `S$0.60/30m` standar, `S$1.20/30m` puncak Central Area, batas malam `S$5.00`; Motor `S$0.65/sesi`; Kendaraan Berat `S$1.20/30m`), metadata `free_parking`/`night_parking` HDB, dan hari libur MOM. Deteksi Central Area masih menggunakan aproksimasi bounding box koordinat sehingga carpark di perbatasan zona dapat berbeda dari tarif gerbang aktual.
 - **ETA Rute Jalan:** Durasi dan jarak berkendara pada ParkAhead memakai layanan routing jalan publik OSRM Singapura (belum mempertimbangkan kemacetan live) dengan estimasi fallback kecepatan perkotaan bila tidak terjangkau.
-- **Kualitas Sensor:** Carpark HDB yang melaporkan okupansi statis 0% atau 100% selama minimal 48 jam dalam jendela 72 jam ditandai (`constant_full` / `constant_empty`), dikecualikan dari pelatihan model dan alternatif terdekat, serta disembunyikan secara default di Explore.
+- **Kualitas Sensor dan Telemetri Multi-Kendaraan:** Carpark Mobil (`C`) HDB yang melaporkan okupansi statis 0% atau 100% selama minimal 48 jam dalam jendela 72 jam ditandai (`constant_full` / `constant_empty`), dikecualikan dari pelatihan model dan alternatif terdekat, serta disembunyikan secara default di Explore. Sekitar 95% carpark Motor (`Y`) dan 98% Kendaraan Berat (`H`) hanya melaporkan alokasi musiman tetap tanpa penghitung palang live, sehingga diberi label `Static / season lot`.
+- **Aktivasi Bot Telegram:** Endpoint `POST /api/telegram/webhook` sudah aktif dan teruji, serta mulai mengirim balasan ke pengguna Telegram begitu `TELEGRAM_BOT_TOKEN` dan `TELEGRAM_WEBHOOK_SECRET` diatur pada App Settings Azure Functions.
 - **Sumber Data Resmi:**
   - HDB Carpark Availability & Carpark Information melalui [data.gov.sg](https://data.gov.sg/)
-  - Pembacaan Curah Hujan 5-Menitan NEA melalui [api.data.gov.sg](https://api.data.gov.sg/v1/environment/rainfall)
+  - LTA DataMall `v4/TrafficSpeedBands` & `TrafficIncidents` melalui [LTA DataMall](https://datamall.lta.gov.sg/)
+  - Ketersediaan Taksi Singapura & Pembacaan Curah Hujan 5-Menitan NEA melalui [api.data.gov.sg](https://api.data.gov.sg/)
   - Hari Libur Nasional Singapura melalui [Ministry of Manpower (MOM)](https://www.mom.gov.sg/employment-practices/public-holidays)
+  - Tarif Parkir Short-Term HDB melalui [HDB](https://www.hdb.gov.sg/)
   - Peta oleh [OneMap SLA Singapore](https://www.onemap.gov.sg/) dan routing jalan oleh [OSRM](https://project-osrm.org/)
 
 ## Lisensi

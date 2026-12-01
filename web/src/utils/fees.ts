@@ -1,4 +1,4 @@
-import type { CarparkItem } from "../api";
+import type { CarparkItem, VehicleLotType } from "../api";
 
 // Official Singapore MOM Public Holidays (2025-2027), synced with azure/functions/enrichment.py
 export const SG_PUBLIC_HOLIDAYS = new Set<string>([
@@ -56,24 +56,82 @@ function parseFreeParkingWindow(freeParking: string | null | undefined): {
 }
 
 /**
- * Estimate HDB car parking fee in SGD using official HDB tariff rules:
- * - Outside Central Area: S$0.60 / 30 min
- * - Central Area (Mon-Sat 07:00-17:00 SGT): S$1.20 / 30 min; S$0.60 / 30 min otherwise
- * - Night session cap (22:30-07:00 SGT): S$5.00 when night parking is permitted
- * - Free parking on Sundays & MOM Singapore Public Holidays during each carpark's free window
+ * Estimate official HDB short-term parking fee in SGD by vehicle lot type:
+ * - Car (C): S$0.60 / 30 min outside Central Area; S$1.20 / 30 min in Central Area
+ *   (Mon-Sat 07:00-17:00 SGT); S$5.00 overnight cap (22:30-07:00 SGT); Sun/PH free window.
+ * - Motorcycle (Y): S$0.65 per session (Day 07:00-22:30 SGT; Night 22:30-07:00 SGT);
+ *   Sun/PH free window at eligible carparks.
+ * - Heavy Vehicle (H): S$1.20 / 30 min at all times at selected heavy vehicle parks
+ *   (no Sun/PH free parking scheme and no S$5.00 car night cap).
  */
 export function estimateHdbFee(
   cp: Pick<CarparkItem, "lat" | "lon" | "free_parking" | "night_parking">,
   startMs: number,
-  durationMinutes = 120
+  durationMinutes = 120,
+  vehicle: VehicleLotType = "C"
 ): HdbFeeEstimate {
   const isCentral = isCentralAreaCarpark(cp);
-  const freeWin = parseFreeParkingWindow(cp.free_parking);
+  const freeWin = vehicle === "H" ? null : parseFreeParkingWindow(cp.free_parking);
   const hasNightCap = (cp.night_parking ?? "").trim().toUpperCase() === "YES";
   const blocks = Math.max(1, Math.ceil(durationMinutes / 30));
 
   const startInfo = sgtParts(startMs);
   const startIsSunOrPh = startInfo.dow === 0 || SG_PUBLIC_HOLIDAYS.has(startInfo.isoDate);
+
+  // Heavy Vehicle (H): flat official HDB rate S$1.20 / 30 min at all times
+  if (vehicle === "H") {
+    const rounded = Math.round(blocks * 1.2 * 100) / 100;
+    return {
+      totalSgd: rounded,
+      isFreeEntireStay: false,
+      hasFreeWindow: false,
+      isCentralArea: isCentral,
+      isSunOrPh: startIsSunOrPh,
+      freeRuleLabel: null,
+      formatted: `S$${rounded.toFixed(2)}`,
+      rateHint: "S$1.20 / 30 min (HDB heavy vehicle)",
+    };
+  }
+
+  // Motorcycle (Y): official HDB per-session rate S$0.65 (Day 07:00-22:30, Night 22:30-07:00)
+  if (vehicle === "Y") {
+    const paidSessions = new Set<string>();
+    let anyFreeBlock = false;
+    for (let i = 0; i < blocks; i++) {
+      const slotMs = startMs + i * 30 * 60_000;
+      const { isoDate, dow, minuteOfDay } = sgtParts(slotMs);
+      const isSunOrPh = dow === 0 || SG_PUBLIC_HOLIDAYS.has(isoDate);
+      if (freeWin && isSunOrPh && minuteOfDay >= freeWin.startMin && minuteOfDay < freeWin.endMin) {
+        anyFreeBlock = true;
+        continue;
+      }
+      if (minuteOfDay >= 7 * 60 && minuteOfDay < 22 * 60 + 30) {
+        paidSessions.add(`${isoDate}:day`);
+      } else if (minuteOfDay >= 22 * 60 + 30) {
+        paidSessions.add(`${isoDate}:night`);
+      } else {
+        // 00:00-06:59 belongs to the previous calendar date's overnight session
+        const prevDate = sgtParts(slotMs - 12 * 3600_000).isoDate;
+        paidSessions.add(`${prevDate}:night`);
+      }
+    }
+    const rounded = Math.round(paidSessions.size * 0.65 * 100) / 100;
+    const isFreeEntireStay = rounded === 0;
+    return {
+      totalSgd: rounded,
+      isFreeEntireStay,
+      hasFreeWindow: anyFreeBlock,
+      isCentralArea: isCentral,
+      isSunOrPh: startIsSunOrPh,
+      freeRuleLabel: freeWin?.label ?? null,
+      formatted: isFreeEntireStay ? "FREE" : `S$${rounded.toFixed(2)}`,
+      rateHint: isFreeEntireStay
+        ? freeWin?.label ?? "Free parking window"
+        : paidSessions.size > 1
+        ? `S$0.65 / session (${paidSessions.size} sessions)`
+        : "S$0.65 / session (HDB motorcycle)",
+    };
+  }
 
   let dayTotal = 0;
   let nightSessionTotal = 0;
@@ -141,10 +199,11 @@ export interface OvernightFeeEstimate {
   estimate: HdbFeeEstimate;
 }
 
-/** Estimate the official HDB overnight session (22:30 SGT -> 07:00 SGT next morning, S$5.00 cap). */
+/** Estimate the official HDB overnight session (22:30 SGT -> 07:00 SGT next morning) by vehicle lot type. */
 export function estimateOvernightHdbFee(
   cp: Pick<CarparkItem, "lat" | "lon" | "free_parking" | "night_parking">,
-  referenceMs: number
+  referenceMs: number,
+  vehicle: VehicleLotType = "C"
 ): OvernightFeeEstimate {
   const allowed = (cp.night_parking ?? "").trim().toUpperCase() === "YES";
   const sgt = new Date(referenceMs + 8 * 3600_000);
@@ -152,11 +211,17 @@ export function estimateOvernightHdbFee(
   const mm = String(sgt.getUTCMonth() + 1).padStart(2, "0");
   const dd = String(sgt.getUTCDate()).padStart(2, "0");
   const nightStartMs = Date.parse(`${yyyy}-${mm}-${dd}T22:30:00+08:00`);
-  const base = estimateHdbFee(cp, nightStartMs, 510);
+  const base = estimateHdbFee(cp, nightStartMs, 510, vehicle);
+  const allowedHint =
+    vehicle === "Y"
+      ? "Whole night 10:30pm–7:00am SGT (S$0.65 / session)"
+      : vehicle === "H"
+      ? "Selected HVPs · S$1.20 / 30 min (no car S$5 cap)"
+      : "Night cap 10:30pm–7:00am SGT (S$5.00 max)";
   return {
     allowed,
     estimate: allowed
-      ? { ...base, rateHint: "Night cap 10:30pm–7:00am SGT (S$5.00 max)" }
+      ? { ...base, rateHint: allowedHint }
       : {
           ...base,
           formatted: "Not allowed",

@@ -47,10 +47,11 @@ The pipeline polls Singapore HDB availability every 5 minutes. It joins temporal
 
 ### Core Features
 
-- **Event-Driven Medallion Lakehouse (ADLS Gen2):** Polls `api.data.gov.sg` every 5 minutes into Bronze JSON and normalizes Silver records via Event Grid and Storage Queue. A rolling 169-hour feature cache backs serving, while a lightweight compactor writes daily live Parquet (`gold/live_incremental/`) without waking Synapse Spark.
-- **Full-Island Multi-Horizon LightGBM v2:** Nine LightGBM boosters (`9.21 MB` total) train on `1,540` active carparks with `27` cross-domain features (excluding static stuck sensors on the training split). The bundle predicts `+1h`, `+2h`, and `+3h` occupancy with monotonic `P10` to `P90` 80% confidence bands and vectorized TreeSHAP (`pred_contrib=True`) explanations.
+- **Event-Driven Medallion Lakehouse (ADLS Gen2):** Polls `api.data.gov.sg` every 5 minutes into Bronze JSON and normalizes Silver records via Event Grid and Storage Queue. Maintains a rolling 169-hour feature cache for Car (`C`) plus a dedicated sidecar cache for Motorcycle (`Y`) and Heavy (`H`), compacts daily live Parquet (`gold/live_incremental/`) without waking Synapse Spark, and archives hourly gzipped LTA traffic snapshots (`bronze/traffic_live/`) for future traffic-aware training.
+- **Multi-Vehicle Multi-Horizon LightGBM Ensembles:** Dedicated 9-booster LightGBM bundles predict `+1h`, `+2h`, and `+3h` occupancy with calibrated `P10` to `P90` 80% confidence bands and vectorized TreeSHAP (`pred_contrib=True`) explanations for Car (`C`, `1,540` active carparks), Motorcycle (`Y`, `10` dynamic EPS carparks), and Heavy Vehicle (`H`, `4` dynamic EPS carparks). Static and season-only counters are excluded on the training split and flagged honestly at serving time.
+- **Urban Planner and Live LTA Traffic Analytics:** Integrates live LTA DataMall `v4/TrafficSpeedBands` (~12,000 strided road links), live `TrafficIncidents`, and `data.gov.sg` taxi GPS density. Powers an interactive `Traffic` map overlay plus an `Insights -> Urban Planner & Traffic` workbench covering Traffic-to-Parking cruising hotspots, EV Charger Siting (Singapore Green Plan 2030), Land Capacity Audit, Dynamic Surge-Pricing relief pairs, IoT Sensor Maintenance Queue with CSV export, and a transparent Cruising/CO2 scenario simulator.
 - **Closed-Loop MLOps and 3-Tier Drift Gate:** Evaluates prospective live MAE/RMSE, rolling 24-hour diurnal-balanced Input PSI, Prediction PSI, and 7-day model age under a 48-hour cooldown guard. Azure Data Factory runs a daily check (`02:30 SGT`) and submits scale-to-zero Azure ML retraining jobs only when triggered.
-- **ParkAhead React / PWA Dashboard:** Offers an interactive OneMap dark map with `Now | +1h | +2h | +3h` horizons and driver filters (sheltered, minimum gantry height, free Sun/PH, night parking, auto-hidden stuck sensors). Detail drawers add OSRM road driving ETA, `ComposedChart` 80% bands, TreeSHAP factor bars, and MLOps drift health views.
+- **ParkAhead React / PWA Dashboard and Telegram Companion:** Features an interactive OneMap dark map with collapsible sidebars, Markers/Heatmap/Traffic layers, animated `Now -> +1h -> +2h -> +3h` Time-Scrubber, 178 curated Singapore MRT/mall/hospital landmarks, multi-vehicle (`Car C`, `Bike Y`, `Heavy H`) switching, official rule-based HDB Fee Estimator, plain-English `P10` to `P90` Confidence Verdicts (`Safe Bet`, `Filling Risk`, `Likely Full`) with 1-tap `Smart Backup`, live Predicted-vs-Actual 24h/48h overlay, OSRM driving ETA, and a ready-to-activate Telegram webhook (`POST /api/telegram/webhook`).
 - **Production Hardening:** Uses passwordless Managed Identity across Azure resources (`allowSharedKeyAccess: false` on ADLS Gen2) and full Azure Bicep IaC. Includes Azure Monitor metric alerts (failed requests, exceptions, 30-minute ingestion stall) and GitHub Actions CI/CD via OIDC Federated Credentials.
 
 ---
@@ -88,6 +89,23 @@ LightGBM v2 reduced paired full-island validation MAE by **10.27%** against the 
 | **`+2h`** | **3.45 pp** | 5.57 pp | 0.9185 | 7.51 lots | **79.79%** | 12.24 pp |
 | **`+3h`** | **4.01 pp** | 7.46 pp | 0.9011 | 9.06 lots | **79.73%** | 15.07 pp |
 
+### Multi-Vehicle Models and Spatial v3 Ablation
+
+All lot types were evaluated on the same 7-week Singapore archive (`2026-09-21` to `2026-11-08`, chronological 4w train / 1w val / 1w test, static counters excluded strictly on training data):
+
+| Vehicle Lot Type / Experiment | Dynamic EPS Cohort | Features | Test `+1h` MAE | Test `+2h` / `+3h` | Lots MAE | Test $R^2$ | Gain vs Persistence | `P10`–`P90` Cov. | NEA Rain Gain |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Car (`C`) LightGBM v2 (Active)** | `1,540` | `27` | **2.59 pp** | 3.45 / 4.01 pp | 5.23 lots | 0.9432 | **+25.8%** | 79.5% | 0.01% |
+| Car (`C`) Spatial v3 Ablation *(Archived)* | `1,540` | `31` | 2.59 pp (`2.5908`) | — | 5.23 lots | 0.9431 | +25.7% | — | — |
+| **Motorcycle (`Y`) LightGBM (`0519ffc5`)** | `10 / 208` (`4.8%`) | `27` | **1.97 pp** | 1.75 / 1.94 pp | 0.84 lots | 0.9668 | -25.6% | 96.0% | **3.43%** |
+| **Heavy (`H`) LightGBM (`0519ffc5`)** | `4 / 210` (`1.9%`) | `29` | **8.15 pp** | 8.21 / 8.51 pp | 6.54 lots | 0.1186 | **+39.2%** | 86.3% | 0.31% |
+
+Key empirical findings:
+
+- **Honest v3 Spatial Gate:** Adding nearest-station NEA rainfall and neighbor spillover (`31` features, run `hdb-compare-20261201T081615`, Val MAE `2.5755 pp` vs v2 `2.5743 pp`) did not beat the simpler `27`-feature v2 incumbent, so the automated promotion gate kept v2 active and archived v3.
+- **HDB Multi-Vehicle Telemetry Audit:** `95.2%` of Motorcycle (`Y`) carparks (`140` frozen mid-level monthly season allocations, `23` constant-full, `33` constant-empty) and `98.1%` of Heavy (`H`) carparks (`193` constant-full, `9` constant-empty, `3` static season) lack live hourly gantry counters. At serving time, static counters are labeled `Static / season lot` instead of generating synthetic forecasts.
+- **Vehicle-Specific Physics:** Dynamic Heavy Vehicle (`H`) EPS carparks (`Q8`, `Q88`, `BM6`, `U11`) gained **+39.2%** MAE reduction over persistence using `29` features (+ local rain). Motorcycle (`Y`) models exhibited **3.43%** NEA rainfall gain share (compared with `0.01%` for cars), while persistence remained hard to beat on the test week (`1.57 pp`) because 9 of the 10 dynamic `Y` counters update only a few times per week.
+
 ---
 
 ## REST API Reference
@@ -99,14 +117,17 @@ All public `GET` routes return weak HTTP `ETag` headers and support conditional 
 | Method | Endpoint | Auth | Purpose |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/health` | Anonymous | Live freshness age, forecast status, weather snapshot, and active model summary |
-| `GET` | `/carparks` | Anonymous | Filtered list with `+1h/+2h/+3h` forecasts and `P10`–`P90` bands (`q`, `free_parking_only`, `night_parking_only`, `sheltered_only`, `min_gantry_height`, `exclude_constant_full`, bbox) |
-| `GET` | `/carparks/{id}` | Anonymous | Single carpark detail including TreeSHAP `explanation` and `data_quality_detail` |
-| `GET` | `/carparks/{id}/history` | Anonymous | Hourly availability series up to 168 hours (`hours=12\|24\|48`) with exact missing-hour gaps |
+| `GET` | `/carparks` | Anonymous | Filtered list with `+1h/+2h/+3h` forecasts and `P10`–`P90` bands (`q`, `lot_type=C\|Y\|H`, `free_parking_only`, `night_parking_only`, `sheltered_only`, `min_gantry_height`, `exclude_constant_full`, bbox) |
+| `GET` | `/carparks/{id}` | Anonymous | Single carpark detail including TreeSHAP `explanation`, `lots_by_type` (`Y`/`H` counts + forecasts), and `data_quality_detail` |
+| `GET` | `/carparks/{id}/history` | Anonymous | Hourly availability series up to 168 hours (`hours=12\|24\|48`, `lot_type=C\|Y\|H`) with live 24h/48h predicted-vs-actual overlay and exact missing-hour gaps |
 | `GET` | `/carparks/{id}/forecast` | Anonymous | Multi-horizon forecast, `P10`–`P90` band, TreeSHAP factors, and weather context |
 | `GET` | `/alternatives` | Anonymous | Nearby higher-availability carparks within `radius_m` (excludes stuck sensors by default) |
 | `GET` | `/summary` | Anonymous | Island-wide live KPIs, live NEA weather, sensor quality counts, 24h trend, and Synapse Gold analytics |
-| `GET` | `/model-health` | Anonymous | Active model metadata, multi-horizon metrics, gain importances, and 3-tier rolling-24h PSI drift report |
-| `POST` | `/ops/infer-batch` | Function Key | Runs batch scoring across all eligible carparks and refreshes `weather/latest.json` |
+| `GET` | `/model-health` | Anonymous | Active Car (`C`) + auxiliary (`Y`/`H`) model metadata, multi-horizon benchmarks, gain importances, and 3-tier rolling-24h PSI drift report |
+| `GET` | `/traffic` | Anonymous | Live LTA DataMall `v4/TrafficSpeedBands` congestion summary, congested road polylines, `TrafficIncidents`, and island-wide taxi density |
+| `GET` | `/urban-analytics` | Anonymous | Planning analytics: traffic-parking cruising hotspots, EV charger siting, land capacity audit, surge-pricing relief pairs, commercial fleet KPIs, and IoT maintenance queue |
+| `POST` | `/telegram/webhook` | Webhook Secret | Companion bot webhook supporting `/start` and `/park <landmark/area> [sheltered] [1h\|2h\|3h] [cheap]` |
+| `POST` | `/ops/infer-batch` | Function Key | Runs batch scoring across Car (`C`), Motorcycle (`Y`), and Heavy (`H`) models and refreshes `weather/latest.json` |
 | `POST` | `/ops/evaluate-drift` | Function Key | Recomputes prospective MAE, rolling-24h PSI, and 3-tier retrain recommendation |
 
 ---
@@ -126,8 +147,8 @@ parkahead/
 ├── docs/assets/                       # Dual-theme ParkAhead wordmark SVGs & architecture diagram
 ├── sql/                               # Synapse smoke views and Managed Identity credential scripts
 ├── src/hdb_parking/                   # Local-first ingestion, validation, PySpark ETL, and ML package
-├── tests/                             # Local pipeline tests + 14 Azure Functions/ML v2 unit tests
-└── web/                               # ParkAhead React 18 + TypeScript + Vite + Leaflet + Recharts PWA
+├── tests/                             # Local pipeline tests + 23 Azure Functions/ML unit tests
+└── web/                               # ParkAhead React 18 + TypeScript + Vite + Leaflet + Recharts PWA (12 unit tests)
 ```
 
 ---
@@ -181,7 +202,8 @@ az deployment group what-if -g rg-hdb-parking --template-file azure/infra/main.b
 | Component | Command (PowerShell on Windows) |
 | :--- | :--- |
 | **Deploy Azure Functions** | `.\azure\scripts\deploy_functions.ps1` |
-| **Run Azure ML v2 Training** | `.\azure\scripts\run_aml_train_compare.ps1 -CodeVersion 4` |
+| **Run Azure ML v2 Car Training** | `.\azure\scripts\run_aml_train_compare.ps1 -CodeVersion 5` |
+| **Run Azure ML Aux (`Y`/`H`) Training** | `.\azure\scripts\run_aml_train_aux.ps1 -CodeVersion 2` |
 | **Sync Historical NEA Rain** | `python .\azure\scripts\sync_nea_rainfall.py` |
 | **Deploy ParkAhead to SWA** | `npx --yes @azure/static-web-apps-cli deploy .\web\dist --deployment-token $env:SWA_TOKEN --env production` |
 
@@ -192,12 +214,16 @@ CI/CD manual deployment jobs in [.github/workflows/ci.yml](.github/workflows/ci.
 ## Known Limitations and Data Sources
 
 - **Statistical Estimates:** Occupancy forecasts (`+1h`, `+2h`, `+3h`) and `P10`–`P90` bands reflect historical patterns, holidays, and rainfall, not reserved parking slots or temporary barrier closures.
+- **Rule-Based HDB Fee Estimates:** Parking charges in the app are calculated from official HDB short-term tariffs (Car `S$0.60/30m` standard, `S$1.20/30m` Central peak, `S$5.00` night cap; Motorcycle `S$0.65/session`; Heavy `S$1.20/30m`), HDB catalog `free_parking`/`night_parking` fields, and MOM holidays. Central Area detection uses an approximate coordinate bounding box rather than HDB's official per-carpark Central Area code list, so boundary carparks may differ from actual gantry tariffs.
 - **Road Routing ETA:** Driving duration and road distance in ParkAhead use public OSRM Singapore road routing (not live traffic-adjusted) with an urban-speed fallback if unreachable.
-- **Sensor Quality:** HDB carparks reporting static 0% or 100% occupancy across 48+ hours of a 72-hour window are flagged (`constant_full` / `constant_empty`), excluded from model training and nearby alternatives, and hidden by default in Explore.
+- **Sensor Quality and Multi-Vehicle Telemetry:** HDB Car (`C`) carparks reporting static 0% or 100% occupancy across 48+ hours of a 72-hour window are flagged (`constant_full` / `constant_empty`), excluded from model training and nearby alternatives, and hidden by default in Explore. Roughly 95% of Motorcycle (`Y`) and 98% of Heavy (`H`) carparks report fixed season-parking allocations without live gantry counters and are labeled `Static / season lot`.
+- **Telegram Bot Activation:** `POST /api/telegram/webhook` is live and verified, and begins delivering outbound Telegram replies once `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET` are configured in Azure Functions App Settings.
 - **Official Data Sources:**
   - HDB Carpark Availability & Carpark Information via [data.gov.sg](https://data.gov.sg/)
-  - NEA 5-Minute Rainfall Readings via [api.data.gov.sg](https://api.data.gov.sg/v1/environment/rainfall)
+  - LTA DataMall `v4/TrafficSpeedBands` & `TrafficIncidents` via [LTA DataMall](https://datamall.lta.gov.sg/)
+  - Singapore Taxi Availability & NEA 5-Minute Rainfall Readings via [api.data.gov.sg](https://api.data.gov.sg/)
   - Singapore Public Holidays via [Ministry of Manpower (MOM)](https://www.mom.gov.sg/employment-practices/public-holidays)
+  - HDB Short-Term Parking Charges via [HDB](https://www.hdb.gov.sg/)
   - Map tiles by [OneMap SLA Singapore](https://www.onemap.gov.sg/) and road routing by [OSRM](https://project-osrm.org/)
 
 ## License

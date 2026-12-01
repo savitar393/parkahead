@@ -194,8 +194,13 @@ export function CarparkDetail({
   const nowMs = Date.now();
   const feeDisplay =
     feeStay === "overnight"
-      ? estimateOvernightHdbFee(activeCp, nowMs).estimate
-      : estimateHdbFee(activeCp, nowMs, feeStay === "1h" ? 60 : feeStay === "3h" ? 180 : 120);
+      ? estimateOvernightHdbFee(activeCp, nowMs, vehicle).estimate
+      : estimateHdbFee(
+          activeCp,
+          nowMs,
+          feeStay === "1h" ? 60 : feeStay === "3h" ? 180 : 120,
+          vehicle
+        );
 
   // Build ComposedChart series: Observed % free + Past 1h-earlier prediction + Multi-horizon (+1h..+3h) + P10-P90
   const chartData: Array<{
@@ -448,6 +453,7 @@ export function CarparkDetail({
         <div className="detail-section-title">
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             <Coins size={13} color="#BEF264" /> HDB Fee Estimator
+            {vehicle === "Y" ? " · Motorcycle" : vehicle === "H" ? " · Heavy" : ""}
           </span>
           {feeDisplay.isFreeEntireStay && (
             <span className="pill pill-high">FREE NOW (Sun/PH)</span>

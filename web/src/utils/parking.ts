@@ -395,13 +395,13 @@ export function rankCarparks(
     // Optional fee preference when the "Cheapest" ranking preset is active
     let feeBonus = 0;
     let feeEstimate = null;
-    if (prioritizeCheapest && isCar) {
-      feeEstimate = estimateHdbFee(cp, evalArrivalMs, 120);
+    if (prioritizeCheapest && (vehicle === "C" || vehicle === "Y")) {
+      feeEstimate = estimateHdbFee(cp, evalArrivalMs, 120, vehicle);
       if (feeEstimate.isFreeEntireStay) {
         feeBonus = 0.30;
-      } else if (feeEstimate.totalSgd <= 2.4) {
+      } else if (vehicle === "C" && feeEstimate.totalSgd <= 2.4) {
         feeBonus = 0.10;
-      } else {
+      } else if (vehicle === "C") {
         feeBonus = -0.10;
       }
     }

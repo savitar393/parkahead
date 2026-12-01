@@ -566,7 +566,7 @@ export const ExploreView = memo(function ExploreView({
               const isCompared = compareSet.has(cp.carpark_number);
               const isStuck = vehicle === "C" && cp.data_quality_flag === "constant_full";
               const verdict = parkingConfidenceVerdict(cp, horizon, mode);
-              const fee2h = vehicle === "C" ? estimateHdbFee(cp, evalArrivalMs, 120) : null;
+              const fee2h = estimateHdbFee(cp, evalArrivalMs, 120, vehicle);
 
               return (
                 <div
@@ -615,7 +615,11 @@ export const ExploreView = memo(function ExploreView({
                             className={`pill num ${fee2h.isFreeEntireStay ? "pill-high" : ""}`}
                             title={fee2h.rateHint}
                           >
-                            {fee2h.isFreeEntireStay ? "FREE" : `~${fee2h.formatted}/2h`}
+                            {fee2h.isFreeEntireStay
+                              ? "FREE"
+                              : vehicle === "Y"
+                              ? `~${fee2h.formatted}/sess`
+                              : `~${fee2h.formatted}/2h`}
                           </span>
                         )}
                         {vehicle !== "C" && (

@@ -124,6 +124,21 @@ test("estimates official HDB fees for standard, central peak, Sun/PH free, and o
   const noNight = estimateOvernightHdbFee(carpark("D1", { night_parking: "NO" }), tueMorning);
   assert.equal(noNight.allowed, false);
   assert.equal(noNight.estimate.formatted, "Not allowed");
+
+  // Motorcycle (Y): official HDB S$0.65 / session (day 07:00-22:30, night 22:30-07:00), Sun/PH free window
+  assert.equal(estimateHdbFee(bedok, tueMorning, 120, "Y").totalSgd, 0.65);
+  assert.equal(estimateHdbFee(bugis, tueMorning, 180, "Y").totalSgd, 0.65);
+  assert.equal(estimateHdbFee(bedok, sunMorning, 120, "Y").isFreeEntireStay, true);
+  assert.equal(estimateOvernightHdbFee(bedok, tueMorning, "Y").estimate.totalSgd, 0.65);
+  // Crossing day into night (21:30-23:30 SGT) charges 2 sessions = S$1.30
+  const tueLateEvening = Date.parse("2026-12-01T21:30:00+08:00");
+  assert.equal(estimateHdbFee(bedok, tueLateEvening, 120, "Y").totalSgd, 1.3);
+
+  // Heavy Vehicle (H): official HDB S$1.20 / 30 min at all times (no Sun/PH free window, no S$5 car cap)
+  assert.equal(estimateHdbFee(bedok, tueMorning, 120, "H").totalSgd, 4.8);
+  assert.equal(estimateHdbFee(bedok, sunMorning, 120, "H").isFreeEntireStay, false);
+  assert.equal(estimateHdbFee(bedok, sunMorning, 120, "H").totalSgd, 4.8);
+  assert.equal(estimateOvernightHdbFee(bedok, tueMorning, "H").estimate.totalSgd, 20.4);
 });
 
 test("maps P10-P90 bands to plain-English confidence verdicts and ranks Cheapest accurately", () => {
