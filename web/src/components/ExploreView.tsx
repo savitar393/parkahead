@@ -323,7 +323,10 @@ export function ExploreView({
               <button
                 type="button"
                 className="pa-collapse-btn results-collapse-btn"
-                onClick={() => setListCollapsed(true)}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setListCollapsed(true);
+                }}
                 aria-label="Collapse recommended parking list"
                 title="Collapse parking list"
               >
