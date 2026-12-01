@@ -1035,7 +1035,7 @@ def test_lta_speedbands_aggregation_and_urban_analytics():
     links = [
         {"LinkID": "1", "RoadName": "CENTRAL EXP", "RoadCategory": "1", "SpeedBand": 2, "MinimumSpeed": "10", "MaximumSpeed": "19", "StartLat": "1.300", "StartLon": "103.850", "EndLat": "1.301", "EndLon": "103.851"},
         {"LinkID": "2", "RoadName": "CENTRAL EXP", "RoadCategory": "1", "SpeedBand": 2, "MinimumSpeed": "10", "MaximumSpeed": "19", "StartLat": "1.301", "StartLon": "103.851", "EndLat": "1.302", "EndLon": "103.852"},
-        {"LinkID": "3", "RoadName": "EAST FREEWAY", "RoadCategory": "1", "SpeedBand": 7, "MinimumSpeed": "60", "MaximumSpeed": "69", "StartLat": "1.350", "StartLon": "103.940", "EndLat": "1.351", "EndLon": "103.941"},
+        {"LinkID": "3", "RoadName": "EAST FREEWAY", "RoadCategory": "1", "SpeedBand": 8, "MinimumSpeed": "70", "MaximumSpeed": "999", "StartLat": "1.350", "StartLon": "103.940", "EndLat": "1.351", "EndLon": "103.941"},
         {"LinkID": "4", "RoadName": "EAST FREEWAY", "RoadCategory": "1", "SpeedBand": 7, "MinimumSpeed": "60", "MaximumSpeed": "69", "StartLat": "1.351", "StartLon": "103.941", "EndLat": "1.352", "EndLon": "103.942"},
     ]
     incidents = [
@@ -1044,6 +1044,7 @@ def test_lta_speedbands_aggregation_and_urban_analytics():
     traffic = aggregate_lta_speedbands(links, incidents, taxi_count=3200, taxi_grid={"130,10385": 18})
     assert traffic["lta_enabled"] is True
     assert traffic["sampled_links"] == 4
+    assert traffic["expressway_avg_kmh"] is not None and 30.0 <= traffic["expressway_avg_kmh"] <= 80.0
     assert traffic["congested_links_pct"] == _approx(50.0, abs=0.1)
     assert traffic["incidents_count"] == 1
     assert traffic["top_congested_roads"][0]["road_name"] == "CENTRAL EXP"

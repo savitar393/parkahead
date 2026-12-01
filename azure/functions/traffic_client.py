@@ -58,6 +58,9 @@ def _speed_midpoint_kmh(band: int, min_s: Any, max_s: Any) -> float:
     try:
         lo = float(min_s)
         hi = float(max_s)
+        # LTA uses MaximumSpeed="999" as an open-ended sentinel for SpeedBand 8 (70+ km/h)
+        if hi > 120.0:
+            hi = lo + 10.0
         if hi >= lo >= 0:
             return (lo + hi) * 0.5
     except (TypeError, ValueError):
