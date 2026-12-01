@@ -13,8 +13,8 @@ import {
   Car,
   Bike,
   Truck,
-  PanelRightClose,
-  PanelRightOpen,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import type {
   CarparkItem,
@@ -274,66 +274,53 @@ export function ExploreView({
           onHorizonChange={onHorizonChange}
           onSelect={onSelectId}
         />
-        {listCollapsed && (
-          <button
-            type="button"
-            className="map-expand-list-btn num"
-            onClick={() => setListCollapsed(false)}
-            aria-label="Expand recommended parking list"
-            title="Show parking list"
-          >
-            <PanelRightOpen size={14} /> Show list ({ranked.length.toLocaleString()})
-          </button>
-        )}
       </div>
 
-      {/* Smart Recommendations & Results Panel (Shrinkable) */}
-      <aside
-        className={`results-panel ${listCollapsed ? "collapsed" : ""}`}
-        aria-label="Recommended parking list"
-        aria-hidden={listCollapsed}
-      >
-        <div className="results-header">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-            <div style={{ minWidth: 0 }}>
-              <h2 style={{ fontSize: 15, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {anchor ? `Near ${anchor.label}` : "Recommended Parking"}
-              </h2>
-              <div style={{ fontSize: 12, color: "var(--text-muted)" }} className="num">
-                {ranked.length.toLocaleString()} carparks ·{" "}
-                {vehicle === "Y"
-                  ? "Motorcycle (Y) live telemetry"
-                  : vehicle === "H"
-                  ? "Heavy vehicle (H) live telemetry"
-                  : mode === "forecast"
-                  ? `Ranked by +${horizon}h forecast`
-                  : "Ranked by latest observation"}
+      {/* Smart Recommendations & Results Panel (Shrinkable, fixed border-edge arrow) */}
+      <div className={`results-panel-wrap ${listCollapsed ? "collapsed" : ""}`}>
+        <button
+          type="button"
+          className="pa-edge-toggle pa-edge-toggle-right"
+          onClick={() => setListCollapsed((v) => !v)}
+          aria-label={listCollapsed ? "Expand recommended parking list" : "Collapse recommended parking list"}
+          aria-expanded={!listCollapsed}
+          title={listCollapsed ? "Show parking list" : "Hide parking list"}
+        >
+          {listCollapsed ? <ChevronLeft size={15} /> : <ChevronRight size={15} />}
+        </button>
+
+        <aside
+          className={`results-panel ${listCollapsed ? "collapsed" : ""}`}
+          aria-label="Recommended parking list"
+        >
+          <div className="results-panel-inner">
+            <div className="results-header">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <div style={{ minWidth: 0 }}>
+                  <h2 style={{ fontSize: 15, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {anchor ? `Near ${anchor.label}` : "Recommended Parking"}
+                  </h2>
+                  <div style={{ fontSize: 12, color: "var(--text-muted)" }} className="num">
+                    {ranked.length.toLocaleString()} carparks ·{" "}
+                    {vehicle === "Y"
+                      ? "Motorcycle (Y) live telemetry"
+                      : vehicle === "H"
+                      ? "Heavy vehicle (H) live telemetry"
+                      : mode === "forecast"
+                      ? `Ranked by +${horizon}h forecast`
+                      : "Ranked by latest observation"}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={`btn-secondary ${showFilters || activeFilterCount > 0 ? "active-lime" : ""}`}
+                  style={{ padding: "6px 10px", fontSize: 12, flexShrink: 0 }}
+                  onClick={() => setShowFilters((v) => !v)}
+                >
+                  <SlidersHorizontal size={13} /> Filters
+                  {activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+                </button>
               </div>
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-              <button
-                type="button"
-                className={`btn-secondary ${showFilters || activeFilterCount > 0 ? "active-lime" : ""}`}
-                style={{ padding: "6px 10px", fontSize: 12 }}
-                onClick={() => setShowFilters((v) => !v)}
-              >
-                <SlidersHorizontal size={13} /> Filters
-                {activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
-              </button>
-              <button
-                type="button"
-                className="pa-collapse-btn results-collapse-btn"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  setListCollapsed(true);
-                }}
-                aria-label="Collapse recommended parking list"
-                title="Collapse parking list"
-              >
-                <PanelRightClose size={15} />
-              </button>
-            </div>
-          </div>
 
           <div className="vehicle-row" role="group" aria-label="Vehicle lot type">
             <button
@@ -783,7 +770,9 @@ export function ExploreView({
             })
           )}
         </div>
-      </aside>
+          </div>
+        </aside>
+      </div>
 
       {selectedCarpark && (
         <CarparkDetail
