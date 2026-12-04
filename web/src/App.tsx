@@ -11,10 +11,17 @@ import {
   CloudRain,
   Sun,
   ChevronLeft,
+  KeyRound,
+  Lock,
+  LogOut,
 } from "lucide-react";
 import { BrandLogo } from "./components/BrandLogo";
 import {
   api,
+  clearAuthSession,
+  getSessionRemainingSeconds,
+  getStoredAuthSession,
+  type AuthSession,
   type CarparksResponse,
   type ForecastHorizon,
   type ModelHealthResponse,
@@ -27,6 +34,7 @@ import { ForecastView } from "./components/ForecastView";
 import { CompareView } from "./components/CompareView";
 import { InsightsView } from "./components/InsightsView";
 import { SavedView } from "./components/SavedView";
+import { BulkAccessView } from "./components/BulkAccessView";
 import {
   WEIGHT_PRESETS,
   formatSgtHour,
@@ -39,17 +47,36 @@ import {
   type SavedPlace,
 } from "./utils/parking";
 
-type PageId = "home" | "explore" | "forecast" | "compare" | "insights" | "saved";
+type PageId = "home" | "explore" | "forecast" | "compare" | "insights" | "saved" | "access";
+
+const PAGE_LABELS: Record<PageId, string> = {
+  home: "Home & Rekomendasi",
+  explore: "Explore Peta",
+  forecast: "Forecast AI (+1h/+2h/+3h)",
+  compare: "Compare Parkiran",
+  insights: "Insights & Admin",
+  saved: "Saved Places",
+  access: "Masuk / Daftar",
+};
 
 export default function App() {
-  const [page, setPage] = useState<PageId>("home");
+  const [authSession, setAuthSession] = useState<AuthSession | null>(() => getStoredAuthSession());
+  const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
+  const [authInitialTab, setAuthInitialTab] = useState<"login" | "register">("register");
+  const [pendingPage, setPendingPage] = useState<PageId | null>(null);
+  const [lockedFeatureLabel, setLockedFeatureLabel] = useState<string | null>(null);
+
+  // Guests land on Explore (Map-only classification + "Apa itu ParkAhead?")
+  const [page, setPage] = useState<PageId>(() => (getStoredAuthSession() ? "home" : "explore"));
   const [hash, setHash] = useState(() => window.location.hash);
   useEffect(() => {
     const changed = () => setHash(window.location.hash);
     window.addEventListener("hashchange", changed);
     return () => window.removeEventListener("hashchange", changed);
   }, []);
-  const [mode, setMode] = useState<"now" | "forecast">("forecast");
+  const [mode, setMode] = useState<"now" | "forecast">(() =>
+    getStoredAuthSession() ? "forecast" : "now"
+  );
   const [horizon, setHorizon] = useState<ForecastHorizon>(1);
   const [shelteredQuickFilter, setShelteredQuickFilter] = useState(false);
   const [anchor, setAnchor] = useState<DestinationAnchor | null>(null);
@@ -93,13 +120,16 @@ export default function App() {
     const { signal } = controller;
     setLoading(true);
     setError(null);
-    // The parking plan can render while optional analytics are loading or unavailable.
-    void api.summary(signal).then(value => {
-      if (!signal.aborted) setSummary(value);
-    }, () => {});
-    void api.modelHealth(signal).then(value => {
-      if (!signal.aborted && value) setModelHealth(value);
-    }, () => {});
+    const hasSession = getStoredAuthSession() !== null;
+    if (hasSession) {
+      // Optional analytics endpoints are fetched once authenticated (12h session)
+      void api.summary(signal).then(value => {
+        if (!signal.aborted) setSummary(value);
+      }, () => {});
+      void api.modelHealth(signal).then(value => {
+        if (!signal.aborted && value) setModelHealth(value);
+      }, () => {});
+    }
     try {
       const result = await api.carparks({ limit: 2500, sort: "available_desc" }, signal);
       if (!signal.aborted) setCarparksResp(result);
@@ -118,6 +148,76 @@ export default function App() {
       activeRefresh.current?.abort();
     };
   }, [fetchCore]);
+
+  // Auto-expire 12-hour session in the UI without requiring re-registration (just re-login)
+  useEffect(() => {
+    if (!authSession) return;
+    const checkExpiry = () => {
+      if (getSessionRemainingSeconds(authSession) <= 0) {
+        clearAuthSession();
+        setAuthSession(null);
+        setSessionExpiredNotice(true);
+        setAuthInitialTab("login");
+        setMode("now");
+        setPage("access");
+      }
+    };
+    checkExpiry();
+    const id = window.setInterval(checkExpiry, 10_000);
+    return () => window.clearInterval(id);
+  }, [authSession]);
+
+  const navigateTo = useCallback(
+    (target: PageId) => {
+      if (!authSession && target !== "explore") {
+        setPendingPage(target === "access" ? null : target);
+        setLockedFeatureLabel(target === "access" ? null : PAGE_LABELS[target]);
+        setAuthInitialTab(sessionExpiredNotice ? "login" : "register");
+        setPage("access");
+        return;
+      }
+      if (target === "insights" && authSession?.user.role !== "admin") {
+        return;
+      }
+      setPage(target);
+    },
+    [authSession, sessionExpiredNotice]
+  );
+
+  const handleRequestAuth = useCallback((tab: "login" | "register" = "register", featureLabel?: string) => {
+    setAuthInitialTab(tab);
+    setLockedFeatureLabel(featureLabel ?? null);
+    setPendingPage(null);
+    setPage("access");
+  }, []);
+
+  const handleAuthenticated = useCallback(
+    (nextSession: AuthSession) => {
+      setAuthSession(nextSession);
+      setSessionExpiredNotice(false);
+      setLockedFeatureLabel(null);
+      setMode("forecast");
+      const dest =
+        pendingPage && (pendingPage !== "insights" || nextSession.user.role === "admin")
+          ? pendingPage
+          : nextSession.user.role === "admin"
+          ? "insights"
+          : "explore";
+      setPendingPage(null);
+      setPage(dest);
+      void fetchCore();
+    },
+    [pendingPage, fetchCore]
+  );
+
+  const handleLogout = useCallback(() => {
+    clearAuthSession();
+    setAuthSession(null);
+    setSessionExpiredNotice(false);
+    setMode("now");
+    setSelectedId(null);
+    setPage("explore");
+  }, []);
 
   const carparks = carparksResp?.items ?? [];
   const forecastMeta = carparksResp?.forecast_meta ?? null;
@@ -200,21 +300,27 @@ export default function App() {
     setCompareIds(top3);
   }, [carparks, anchor, mode, horizon]);
 
-  const navItems: Array<{ id: PageId; label: string; icon: React.ReactNode; badge?: number }> = [
-    { id: "home", label: "Home", icon: <Home size={18} /> },
+  const isAuthenticated = authSession !== null;
+  const isAdmin = authSession?.user.role === "admin";
+
+  const navItems: Array<{ id: PageId; label: string; icon: React.ReactNode; badge?: number; locked?: boolean }> = [
+    { id: "home", label: "Home", icon: <Home size={18} />, locked: !isAuthenticated },
     { id: "explore", label: "Explore", icon: <Compass size={18} /> },
-    { id: "forecast", label: "Forecast", icon: <Sparkles size={18} /> },
-    { id: "compare", label: "Compare", icon: <Scale size={18} />, badge: compareIds.length || undefined },
-    { id: "insights", label: "Insights", icon: <BarChart3 size={18} /> },
-    { id: "saved", label: "Saved", icon: <Bookmark size={18} />, badge: savedPlaces.length || undefined },
+    { id: "forecast", label: "Forecast", icon: <Sparkles size={18} />, locked: !isAuthenticated },
+    { id: "compare", label: "Compare", icon: <Scale size={18} />, badge: isAuthenticated ? (compareIds.length || undefined) : undefined, locked: !isAuthenticated },
+    { id: "saved", label: "Saved", icon: <Bookmark size={18} />, badge: isAuthenticated ? (savedPlaces.length || undefined) : undefined, locked: !isAuthenticated },
+    ...(isAdmin ? [{ id: "insights" as PageId, label: "Insights", icon: <BarChart3 size={18} /> }] : []),
+    ...(!isAuthenticated ? [{ id: "access" as PageId, label: "Masuk / Daftar", icon: <KeyRound size={18} /> }] : []),
   ];
 
   const mobileNavItems: Array<{ id: PageId; label: string; icon: React.ReactNode }> = [
     { id: "home", label: "Home", icon: <Home size={18} /> },
     { id: "explore", label: "Explore", icon: <Compass size={18} /> },
     { id: "forecast", label: "Forecast", icon: <Sparkles size={18} /> },
-    { id: "insights", label: "Insights", icon: <BarChart3 size={18} /> },
-    { id: "saved", label: "Saved", icon: <Bookmark size={18} /> },
+    isAuthenticated
+      ? { id: "saved", label: "Saved", icon: <Bookmark size={18} /> }
+      : { id: "access", label: "Masuk", icon: <KeyRound size={18} /> },
+    ...(isAdmin ? [{ id: "insights" as PageId, label: "Insights", icon: <BarChart3 size={18} /> }] : []),
   ];
 
   const cohortCount = modelHealth?.active_model?.cohort_size;
@@ -248,7 +354,7 @@ export default function App() {
               <button
                 type="button"
                 className="pa-brand"
-                onClick={() => setPage("home")}
+                onClick={() => navigateTo(isAuthenticated ? "home" : "explore")}
                 title="ParkAhead — Know before you go."
               >
                 <BrandLogo size={34} className="pa-brand-svg" />
@@ -266,7 +372,7 @@ export default function App() {
                     key={item.id}
                     type="button"
                     className={`pa-nav-btn ${page === item.id ? "active" : ""}`}
-                    onClick={() => setPage(item.id)}
+                    onClick={() => navigateTo(item.id)}
                     title={railCollapsed ? item.label : undefined}
                     aria-label={item.label}
                   >
@@ -274,7 +380,8 @@ export default function App() {
                       <span className="pa-nav-icon">{item.icon}</span>
                       <span className="pa-nav-label">{item.label}</span>
                     </span>
-                    {item.badge !== undefined && <span className="pa-badge-count num">{item.badge}</span>}
+                    {item.locked && <Lock size={13} style={{ opacity: 0.6 }} aria-hidden="true" />}
+                    {!item.locked && item.badge !== undefined && <span className="pa-badge-count num">{item.badge}</span>}
                   </button>
                 ))}
               </nav>
@@ -331,6 +438,34 @@ export default function App() {
                     </div>
                   </div>
                 </div>
+
+                {isAuthenticated && authSession && (
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    title="Keluar"
+                    aria-label="Keluar dari akun"
+                    style={{
+                      width: "100%",
+                      marginTop: 8,
+                      padding: "9px 12px",
+                      borderRadius: 10,
+                      border: "1px solid rgba(248, 113, 113, 0.38)",
+                      background: "rgba(248, 113, 113, 0.1)",
+                      color: "#fca5a5",
+                      cursor: "pointer",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: railCollapsed ? "center" : "flex-start",
+                      gap: 8,
+                      fontWeight: 600,
+                      fontSize: 13,
+                    }}
+                  >
+                    <LogOut size={16} style={{ flexShrink: 0 }} />
+                    <span className="pa-rail-fade">Keluar</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -346,7 +481,7 @@ export default function App() {
           </div>
         )}
 
-        {page === "home" && (
+        {page === "home" && isAuthenticated && (
           <HomeView
             carparks={carparks}
             loading={loading}
@@ -361,7 +496,7 @@ export default function App() {
             onHorizonChange={setHorizon}
             onStartSearch={handleStartSearch}
             onOpenCarpark={handleOpenCarpark}
-            onNavigateTab={(t) => setPage(t)}
+            onNavigateTab={(t) => navigateTo(t)}
           />
         )}
 
@@ -371,7 +506,7 @@ export default function App() {
             forecastMeta={forecastMeta}
             sourceTimeUtc={sourceTimeUtc}
             weather={weather}
-            mode={mode}
+            mode={isAuthenticated ? mode : "now"}
             horizon={horizon}
             shelteredOnly={shelteredQuickFilter}
             onShelteredOnlyChange={setShelteredQuickFilter}
@@ -387,10 +522,12 @@ export default function App() {
             onToggleSave={handleToggleSave}
             compareIds={compareIds}
             onToggleCompare={handleToggleCompare}
+            mapOnlyGuest={!isAuthenticated}
+            onRequestAuth={handleRequestAuth}
           />
         )}
 
-        {page === "forecast" && (
+        {page === "forecast" && isAuthenticated && (
           <ForecastView
             carparks={carparks}
             forecastMeta={forecastMeta}
@@ -400,7 +537,7 @@ export default function App() {
           />
         )}
 
-        {page === "compare" && (
+        {page === "compare" && isAuthenticated && (
           <CompareView
             carparks={carparks}
             compareIds={compareIds}
@@ -415,7 +552,7 @@ export default function App() {
           />
         )}
 
-        {page === "insights" && (
+        {page === "insights" && isAdmin && (
           <InsightsView
             summary={summary}
             modelHealth={modelHealth}
@@ -423,7 +560,7 @@ export default function App() {
           />
         )}
 
-        {page === "saved" && (
+        {page === "saved" && isAuthenticated && (
           <SavedView
             carparks={carparks}
             savedPlaces={savedPlaces}
@@ -436,8 +573,20 @@ export default function App() {
           />
         )}
 
+        {!isAuthenticated && page !== "explore" && (
+          <BulkAccessView
+            session={authSession}
+            initialTab={authInitialTab}
+            expiredNotice={sessionExpiredNotice}
+            lockedFeatureLabel={lockedFeatureLabel}
+            onAuthenticated={handleAuthenticated}
+            onLogout={handleLogout}
+            onBackToMap={() => setPage("explore")}
+          />
+        )}
+
         {/* Mobile Floating Compare Button when items queued */}
-        {compareIds.length > 0 && page !== "compare" && (
+        {isAuthenticated && compareIds.length > 0 && page !== "compare" && (
           <button
             type="button"
             className="btn-primary"
@@ -464,7 +613,7 @@ export default function App() {
             key={item.id}
             type="button"
             className={`pa-mobile-btn ${page === item.id ? "active" : ""}`}
-            onClick={() => setPage(item.id)}
+            onClick={() => navigateTo(item.id)}
           >
             {item.icon}
             <span>{item.label}</span>

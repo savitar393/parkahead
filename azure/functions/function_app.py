@@ -36,18 +36,24 @@ FRESHNESS_LIMIT_SECONDS = 600
 JSON_CONTENT = ContentSettings(content_type="application/json")
 
 
-def _cors_headers(cache_max_age: int = 15, etag: str | None = None) -> dict[str, str]:
+def _cors_headers(
+    cache_max_age: int = 15,
+    etag: str | None = None,
+    extra_headers: dict[str, str] | None = None,
+) -> dict[str, str]:
     origin = os.environ.get("HDB_CORS_ORIGIN", "*")
     headers = {
         "Content-Type": "application/json; charset=utf-8",
         "Access-Control-Allow-Origin": origin,
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type, x-functions-key, If-None-Match",
-        "Access-Control-Expose-Headers": "ETag",
+        "Access-Control-Allow-Headers": "Content-Type, x-functions-key, If-None-Match, Authorization, X-API-Key",
+        "Access-Control-Expose-Headers": "ETag, X-Access-Expires-At, X-Access-Remaining-Seconds, Content-Disposition",
         "Cache-Control": f"public, max-age={cache_max_age}",
     }
     if etag:
         headers["ETag"] = etag
+    if extra_headers:
+        headers.update(extra_headers)
     return headers
 
 
@@ -73,6 +79,7 @@ def _json_response(
     *,
     req: func.HttpRequest | None = None,
     cache_max_age: int = 15,
+    extra_headers: dict[str, str] | None = None,
 ) -> func.HttpResponse:
     body = json.dumps(payload, allow_nan=False, separators=(",", ":"))
     etag = None
@@ -82,13 +89,38 @@ def _json_response(
             return func.HttpResponse(
                 body=b"",
                 status_code=304,
-                headers=_cors_headers(cache_max_age=cache_max_age, etag=etag),
+                headers=_cors_headers(cache_max_age=cache_max_age, etag=etag, extra_headers=extra_headers),
             )
     return func.HttpResponse(
         body=body,
         status_code=status_code,
-        headers=_cors_headers(cache_max_age=cache_max_age, etag=etag),
+        headers=_cors_headers(cache_max_age=cache_max_age, etag=etag, extra_headers=extra_headers),
     )
+
+
+def _session_headers(session_info: dict) -> dict[str, str]:
+    return {
+        "X-Access-Expires-At": str(session_info.get("expires_at_utc", "")),
+        "X-Access-Remaining-Seconds": str(session_info.get("remaining_seconds", 0)),
+    }
+
+
+def _require_session(req: func.HttpRequest):
+    from bulk_auth import verify_access_token
+
+    ok, info, status = verify_access_token(dict(req.headers))
+    if not ok:
+        return None, _json_response(info, status_code=status, cache_max_age=0)
+    return info, None
+
+
+def _require_admin(req: func.HttpRequest):
+    from bulk_auth import verify_admin_token
+
+    ok, info, status = verify_admin_token(dict(req.headers))
+    if not ok:
+        return None, _json_response(info, status_code=status, cache_max_age=0)
+    return info, None
 
 
 @lru_cache(maxsize=8)
@@ -280,36 +312,171 @@ def http_health(req: func.HttpRequest) -> func.HttpResponse:
     )
 
 
+# ---------------------------------------------------------------------------
+# Account Registration, Login & 12-Hour Session Bulk Access Endpoints
+# ---------------------------------------------------------------------------
+
+
+@app.route(route="auth/register", methods=["POST", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
+def http_auth_register(req: func.HttpRequest) -> func.HttpResponse:
+    if req.method == "OPTIONS":
+        return func.HttpResponse(status_code=204, headers=_cors_headers())
+    from bulk_auth import register_user
+
+    try:
+        payload = req.get_json()
+    except ValueError:
+        return _json_response({"error": "invalid_json", "message": "Body JSON tidak valid."}, status_code=400, cache_max_age=0)
+    status, body = register_user(storage_container("serving"), payload)
+    extra = _session_headers(body) if status == 201 else None
+    return _json_response(body, status_code=status, cache_max_age=0, extra_headers=extra)
+
+
+@app.route(route="auth/login", methods=["POST", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
+def http_auth_login(req: func.HttpRequest) -> func.HttpResponse:
+    if req.method == "OPTIONS":
+        return func.HttpResponse(status_code=204, headers=_cors_headers())
+    from bulk_auth import login_user
+
+    try:
+        payload = req.get_json()
+    except ValueError:
+        return _json_response({"error": "invalid_json", "message": "Body JSON tidak valid."}, status_code=400, cache_max_age=0)
+    status, body = login_user(storage_container("serving"), payload)
+    extra = _session_headers(body) if status == 200 else None
+    return _json_response(body, status_code=status, cache_max_age=0, extra_headers=extra)
+
+
+@app.route(route="auth/status", methods=["GET", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
+def http_auth_status(req: func.HttpRequest) -> func.HttpResponse:
+    if req.method == "OPTIONS":
+        return func.HttpResponse(status_code=204, headers=_cors_headers())
+    session, err = _require_session(req)
+    if err is not None:
+        return err
+    return _json_response(session, status_code=200, cache_max_age=0, extra_headers=_session_headers(session))
+
+
+@app.route(route="bulk/export", methods=["GET", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
+def http_bulk_export(req: func.HttpRequest) -> func.HttpResponse:
+    if req.method == "OPTIONS":
+        return func.HttpResponse(status_code=204, headers=_cors_headers())
+    session, err = _require_session(req)
+    if err is not None:
+        return err
+    from bulk_auth import build_bulk_export
+
+    fmt = (req.params.get("format") or "json").strip().lower()
+    if fmt not in ("json", "csv"):
+        return _json_response({"error": "invalid_format", "message": "Gunakan format=json atau format=csv."}, status_code=400, cache_max_age=0)
+    raw, content_type, filename = build_bulk_export(storage_container("serving"), fmt=fmt)
+    headers = _cors_headers(
+        cache_max_age=0,
+        extra_headers={
+            **_session_headers(session),
+            "Content-Type": content_type,
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
+    )
+    return func.HttpResponse(body=raw, status_code=200, headers=headers)
+
+
+@app.route(route="admin/users", methods=["GET", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
+def http_admin_users(req: func.HttpRequest) -> func.HttpResponse:
+    if req.method == "OPTIONS":
+        return func.HttpResponse(status_code=204, headers=_cors_headers())
+    session, err = _require_admin(req)
+    if err is not None:
+        return err
+    from bulk_auth import list_registered_users
+
+    return _json_response(
+        list_registered_users(storage_container("serving")),
+        status_code=200,
+        cache_max_age=0,
+        extra_headers=_session_headers(session),
+    )
+
+
+@app.route(route="admin/ops/infer-batch", methods=["POST", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
+def http_admin_infer_batch(req: func.HttpRequest) -> func.HttpResponse:
+    if req.method == "OPTIONS":
+        return func.HttpResponse(status_code=204, headers=_cors_headers())
+    session, err = _require_admin(req)
+    if err is not None:
+        return err
+    from api_handlers import handle_run_inference_batch
+
+    try:
+        res = handle_run_inference_batch(storage_container("serving"), storage_container("models"))
+        return _json_response(res, status_code=200, cache_max_age=0, extra_headers=_session_headers(session))
+    except Exception as exc:
+        logger.exception("Admin batch inference failed")
+        return _json_response({"error": "inference_failed", "detail": str(exc)}, status_code=500, cache_max_age=0)
+
+
+@app.route(route="admin/ops/evaluate-drift", methods=["POST", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
+def http_admin_evaluate_drift(req: func.HttpRequest) -> func.HttpResponse:
+    if req.method == "OPTIONS":
+        return func.HttpResponse(status_code=204, headers=_cors_headers())
+    session, err = _require_admin(req)
+    if err is not None:
+        return err
+    from api_handlers import handle_run_drift_check
+
+    try:
+        res = handle_run_drift_check(storage_container("serving"), storage_container("models"))
+        return _json_response(res, status_code=200, cache_max_age=0, extra_headers=_session_headers(session))
+    except Exception as exc:
+        logger.exception("Admin drift evaluation failed")
+        return _json_response({"error": "drift_check_failed", "detail": str(exc)}, status_code=500, cache_max_age=0)
+
+
 @app.route(route="carparks", methods=["GET", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
 def http_carparks(req: func.HttpRequest) -> func.HttpResponse:
     if req.method == "OPTIONS":
         return func.HttpResponse(status_code=204, headers=_cors_headers())
     from api_handlers import handle_list_carparks
+    from bulk_auth import project_public_map_carparks, verify_access_token
+
+    headers_dict = dict(req.headers)
+    ok, info, status = verify_access_token(headers_dict)
+    # If the caller sent a token that is invalid/expired, return 401 immediately
+    if not ok and info.get("error") != "missing_token":
+        return _json_response(info, status_code=status, cache_max_age=0)
 
     try:
-        return _json_response(
-            handle_list_carparks(storage_container("serving"), dict(req.params)),
-            req=req,
-            cache_max_age=20,
-        )
+        full_body = handle_list_carparks(storage_container("serving"), dict(req.params))
     except ValueError as exc:
         return _json_response({"error": "invalid_query_parameter", "detail": str(exc)}, status_code=400)
+
+    if ok:
+        full_body["access_tier"] = "authenticated_12h"
+        return _json_response(full_body, req=req, cache_max_age=20, extra_headers=_session_headers(info))
+
+    return _json_response(project_public_map_carparks(full_body), req=req, cache_max_age=20)
 
 
 @app.route(route="carparks/{carpark_id}", methods=["GET", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
 def http_carpark_detail(req: func.HttpRequest) -> func.HttpResponse:
     if req.method == "OPTIONS":
         return func.HttpResponse(status_code=204, headers=_cors_headers())
+    session, err = _require_session(req)
+    if err is not None:
+        return err
     from api_handlers import handle_carpark_detail
 
     status, body = handle_carpark_detail(storage_container("serving"), req.route_params.get("carpark_id", ""))
-    return _json_response(body, status_code=status, req=req, cache_max_age=15)
+    return _json_response(body, status_code=status, req=req, cache_max_age=15, extra_headers=_session_headers(session))
 
 
 @app.route(route="carparks/{carpark_id}/history", methods=["GET", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
 def http_carpark_history(req: func.HttpRequest) -> func.HttpResponse:
     if req.method == "OPTIONS":
         return func.HttpResponse(status_code=204, headers=_cors_headers())
+    session, err = _require_session(req)
+    if err is not None:
+        return err
     from api_handlers import handle_carpark_history
 
     try:
@@ -322,13 +489,16 @@ def http_carpark_history(req: func.HttpRequest) -> func.HttpResponse:
         hours=hours,
         lot_type=req.params.get("lot_type", "C"),
     )
-    return _json_response(body, status_code=status, req=req, cache_max_age=60)
+    return _json_response(body, status_code=status, req=req, cache_max_age=60, extra_headers=_session_headers(session))
 
 
 @app.route(route="carparks/{carpark_id}/forecast", methods=["GET", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
 def http_carpark_forecast(req: func.HttpRequest) -> func.HttpResponse:
     if req.method == "OPTIONS":
         return func.HttpResponse(status_code=204, headers=_cors_headers())
+    session, err = _require_session(req)
+    if err is not None:
+        return err
     from api_handlers import handle_carpark_forecast
 
     status, body = handle_carpark_forecast(
@@ -336,32 +506,39 @@ def http_carpark_forecast(req: func.HttpRequest) -> func.HttpResponse:
         storage_container("models"),
         req.route_params.get("carpark_id", ""),
     )
-    return _json_response(body, status_code=status, req=req, cache_max_age=20)
+    return _json_response(body, status_code=status, req=req, cache_max_age=20, extra_headers=_session_headers(session))
 
 
 @app.route(route="alternatives", methods=["GET", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
 def http_alternatives(req: func.HttpRequest) -> func.HttpResponse:
     if req.method == "OPTIONS":
         return func.HttpResponse(status_code=204, headers=_cors_headers())
+    session, err = _require_session(req)
+    if err is not None:
+        return err
     from api_handlers import handle_alternatives
 
     try:
         status, body = handle_alternatives(storage_container("serving"), dict(req.params))
     except ValueError as exc:
         return _json_response({"error": "invalid_parameter", "detail": str(exc)}, status_code=400)
-    return _json_response(body, status_code=status, req=req, cache_max_age=20)
+    return _json_response(body, status_code=status, req=req, cache_max_age=20, extra_headers=_session_headers(session))
 
 
 @app.route(route="summary", methods=["GET", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
 def http_summary(req: func.HttpRequest) -> func.HttpResponse:
     if req.method == "OPTIONS":
         return func.HttpResponse(status_code=204, headers=_cors_headers())
+    session, err = _require_session(req)
+    if err is not None:
+        return err
     from api_handlers import handle_summary
 
     return _json_response(
         handle_summary(storage_container("serving"), storage_container("gold")),
         req=req,
         cache_max_age=60,
+        extra_headers=_session_headers(session),
     )
 
 
@@ -369,6 +546,9 @@ def http_summary(req: func.HttpRequest) -> func.HttpResponse:
 def http_model_health(req: func.HttpRequest) -> func.HttpResponse:
     if req.method == "OPTIONS":
         return func.HttpResponse(status_code=204, headers=_cors_headers())
+    session, err = _require_session(req)
+    if err is not None:
+        return err
     from api_handlers import handle_model_health
 
     try:
@@ -376,6 +556,7 @@ def http_model_health(req: func.HttpRequest) -> func.HttpResponse:
             handle_model_health(storage_container("serving"), storage_container("models")),
             req=req,
             cache_max_age=30,
+            extra_headers=_session_headers(session),
         )
     except ResourceNotFoundError as exc:
         return _json_response({"error": "model_not_found", "detail": str(exc)}, status_code=404)
@@ -385,12 +566,16 @@ def http_model_health(req: func.HttpRequest) -> func.HttpResponse:
 def http_traffic(req: func.HttpRequest) -> func.HttpResponse:
     if req.method == "OPTIONS":
         return func.HttpResponse(status_code=204, headers=_cors_headers())
+    session, err = _require_session(req)
+    if err is not None:
+        return err
     from urban_analytics import handle_traffic_live
 
     return _json_response(
         handle_traffic_live(storage_container("serving")),
         req=req,
         cache_max_age=60,
+        extra_headers=_session_headers(session),
     )
 
 
@@ -398,12 +583,16 @@ def http_traffic(req: func.HttpRequest) -> func.HttpResponse:
 def http_urban_analytics(req: func.HttpRequest) -> func.HttpResponse:
     if req.method == "OPTIONS":
         return func.HttpResponse(status_code=204, headers=_cors_headers())
+    session, err = _require_session(req)
+    if err is not None:
+        return err
     from urban_analytics import handle_urban_analytics
 
     return _json_response(
         handle_urban_analytics(storage_container("serving")),
         req=req,
         cache_max_age=120,
+        extra_headers=_session_headers(session),
     )
 
 

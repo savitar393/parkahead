@@ -11,6 +11,7 @@ dist/
 !/data/.gitkeep
 /models/
 /notebooks/.ipynb_checkpoints/
+md/
 references/
 .agents/
 .playwright-mcp/
