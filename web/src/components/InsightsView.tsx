@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
   Cpu,
@@ -11,6 +11,8 @@ import {
   Sun,
   Layers,
   Building2,
+  Users,
+  RefreshCw,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -24,7 +26,7 @@ import {
   CartesianGrid,
   Cell,
 } from "recharts";
-import type { ModelHealthResponse, SummaryResponse } from "../api";
+import { api, type AdminUsersResponse, type ModelHealthResponse, type SummaryResponse } from "../api";
 import { UrbanPlannerPanel } from "./UrbanPlannerPanel";
 
 interface Props {
@@ -58,9 +60,24 @@ function formatPriorityTier(tier?: string): { label: string; cls: string } {
 }
 
 export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
-  const [subTab, setSubTab] = useState<"historical" | "urban" | "methodology">("historical");
+  const [subTab, setSubTab] = useState<"historical" | "urban" | "methodology" | "users">("historical");
   const [selectedDay, setSelectedDay] = useState(4); // Friday default
   const [selectedHour, setSelectedHour] = useState(18); // 18:00 SGT default
+  const [usersData, setUsersData] = useState<AdminUsersResponse | null>(null);
+  const [loadingUsers, setLoadingUsers] = useState(false);
+
+  const loadUsers = () => {
+    setLoadingUsers(true);
+    void api
+      .adminUsers()
+      .then((res) => setUsersData(res))
+      .catch(() => {})
+      .finally(() => setLoadingUsers(false));
+  };
+
+  useEffect(() => {
+    loadUsers();
+  }, []);
 
   const gold = summary?.gold_analytics;
   const weather = summary?.weather;
@@ -179,11 +196,92 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
                 <Cpu size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
                 Model &amp; Drift Health
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={subTab === "users"}
+                className={`seg-btn ${subTab === "users" ? "active-now" : ""}`}
+                onClick={() => setSubTab("users")}
+              >
+                <Users size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
+                Manajemen Pengguna ({usersData?.total_users ?? 0})
+              </button>
             </div>
           </div>
         </section>
 
-        {subTab === "urban" ? (
+        {subTab === "users" ? (
+          <section className="pa-card">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 14 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: 17, display: "flex", alignItems: "center", gap: 8 }}>
+                  <Users size={18} color="#BEF264" /> Manajemen Pengguna &amp; Sesi 12 Jam ({usersData?.total_users ?? 0})
+                </h2>
+                <p style={{ margin: "4px 0 0", fontSize: 12.5, color: "var(--text-muted)" }}>
+                  Daftar akun terdaftar yang memiliki akses fitur penuh ParkAhead (sesi maksimal 12 jam per login).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={loadUsers}
+                disabled={loadingUsers}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  padding: "7px 12px",
+                  borderRadius: 9,
+                  border: "1px solid var(--border, #334155)",
+                  background: "rgba(255,255,255,0.04)",
+                  color: "inherit",
+                  cursor: "pointer",
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                }}
+              >
+                <RefreshCw size={13} className={loadingUsers ? "spin" : ""} /> Refresh
+              </button>
+            </div>
+
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                <thead>
+                  <tr style={{ borderBottom: "1px solid var(--border, #263142)", textAlign: "left", color: "var(--text-muted)" }}>
+                    <th style={{ padding: "9px 10px" }}>Nama</th>
+                    <th style={{ padding: "9px 10px" }}>Email</th>
+                    <th style={{ padding: "9px 10px" }}>Role</th>
+                    <th style={{ padding: "9px 10px" }}>Instansi</th>
+                    <th style={{ padding: "9px 10px" }}>Keperluan</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(usersData?.users ?? []).map((u) => (
+                    <tr key={u.email} style={{ borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
+                      <td style={{ padding: "9px 10px", fontWeight: 600 }}>{u.name}</td>
+                      <td style={{ padding: "9px 10px" }}><code>{u.email}</code></td>
+                      <td style={{ padding: "9px 10px" }}>
+                        <span
+                          style={{
+                            padding: "3px 8px",
+                            borderRadius: 99,
+                            fontSize: 11,
+                            fontWeight: 700,
+                            background: u.role === "admin" ? "rgba(190,242,100,0.18)" : "rgba(255,255,255,0.08)",
+                            color: u.role === "admin" ? "#BEF264" : "inherit",
+                          }}
+                        >
+                          {u.role.toUpperCase()}
+                        </span>
+                      </td>
+                      <td style={{ padding: "9px 10px", color: "var(--text-muted)" }}>{u.organization || "—"}</td>
+                      <td style={{ padding: "9px 10px", color: "var(--text-muted)" }}>{u.purpose || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        ) : subTab === "urban" ? (
           <UrbanPlannerPanel onOpenCarpark={onOpenCarpark} />
         ) : subTab === "historical" ? (
           <>

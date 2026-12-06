@@ -46,6 +46,10 @@ param enableMonitoringAlerts bool = false
 @description('Optional ops notification email when enableMonitoringAlerts is true')
 param alertEmail string = ''
 
+@secure()
+@description('Optional HMAC-SHA256 signing secret for 12-hour bulk API session tokens')
+param accessTokenSecret string = ''
+
 // Built-in Azure RBAC Role Definition IDs
 var roleStorageBlobDataContributor = subscriptionResourceId(
   'Microsoft.Authorization/roleDefinitions',
@@ -231,6 +235,10 @@ resource functionApp 'Microsoft.Web/sites@2023-12-01' = {
         {
           name: 'HDB_CORS_ORIGIN'
           value: corsOrigin
+        }
+        {
+          name: 'HDB_ACCESS_TOKEN_SECRET'
+          value: accessTokenSecret
         }
         {
           name: 'APPLICATIONINSIGHTS_CONNECTION_STRING'

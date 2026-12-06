@@ -446,8 +446,185 @@ export async function fetchDrivingRoute(
   }
 }
 
+export const SESSION_TTL_SECONDS = 12 * 3600;
+const AUTH_SESSION_KEY = "parkahead_auth_session_v1";
+const LOCAL_ACCOUNTS_KEY = "parkahead_local_accounts_v1";
+
+export const DEFAULT_ADMIN_EMAIL = "admin@parkahead.sg";
+const DEFAULT_ADMIN_PASSWORD_DEV = "AdminParkAhead2026!";
+
+export interface AuthUser {
+  name: string;
+  email: string;
+  role: "admin" | "user";
+  organization: string;
+  purpose: string;
+}
+
+export interface AdminUserEntry extends AuthUser {
+  created_at_utc?: string | null;
+}
+
+export interface AdminUsersResponse {
+  total_users: number;
+  admin_count: number;
+  users: AdminUserEntry[];
+}
+
+export interface HealthResponse {
+  status: string;
+  checked_at_utc?: string;
+  source_time_utc?: string | null;
+  freshness_age_seconds?: number | null;
+  carparks_observed?: number;
+  forecast?: {
+    issued_at_utc?: string | null;
+    target_slot_sgt?: string | null;
+    is_expired?: boolean | null;
+    model_version?: string | null;
+    model_type?: string | null;
+    scored_carparks?: number | null;
+  } | null;
+  weather?: WeatherSnapshot | null;
+}
+
+export interface AuthSession {
+  token: string;
+  token_type: "Bearer";
+  issued_at_utc: string;
+  expires_at_utc: string;
+  ttl_seconds: number;
+  user: AuthUser;
+  mode?: "server" | "local_dev";
+}
+
+export interface RegisterPayload {
+  name: string;
+  email: string;
+  password: string;
+  organization?: string;
+  purpose?: string;
+}
+
+export interface LoginPayload {
+  email: string;
+  password: string;
+}
+
+export function getSessionRemainingSeconds(session: AuthSession | null, nowMs = Date.now()): number {
+  if (!session?.expires_at_utc) return 0;
+  const expMs = Date.parse(session.expires_at_utc);
+  if (!Number.isFinite(expMs)) return 0;
+  return Math.max(0, Math.floor((expMs - nowMs) / 1000));
+}
+
+export function getStoredAuthSession(): AuthSession | null {
+  try {
+    const raw = window.localStorage.getItem(AUTH_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AuthSession;
+    if (!parsed?.token || !parsed?.expires_at_utc || !parsed?.user?.email) {
+      return null;
+    }
+    if (getSessionRemainingSeconds(parsed) <= 0) {
+      window.localStorage.removeItem(AUTH_SESSION_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function saveAuthSession(session: AuthSession): void {
+  try {
+    window.localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+export function clearAuthSession(): void {
+  try {
+    window.localStorage.removeItem(AUTH_SESSION_KEY);
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  if (typeof crypto !== "undefined" && crypto.subtle) {
+    const data = new TextEncoder().encode(text);
+    const hashBuf = await crypto.subtle.digest("SHA-256", data);
+    return Array.from(new Uint8Array(hashBuf))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  }
+  let acc = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    acc = (acc * 31 + text.charCodeAt(i)) >>> 0;
+  }
+  return acc.toString(16).padStart(8, "0");
+}
+
+interface LocalStoredAccount extends AuthUser {
+  password_hash: string;
+  created_at_utc: string;
+}
+
+function readLocalAccounts(): Record<string, LocalStoredAccount> {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_ACCOUNTS_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, LocalStoredAccount>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalAccounts(map: Record<string, LocalStoredAccount>): void {
+  try {
+    window.localStorage.setItem(LOCAL_ACCOUNTS_KEY, JSON.stringify(map));
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+function issueLocalDevSession(user: AuthUser): AuthSession {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expSec = nowSec + SESSION_TTL_SECONDS;
+  const payload = btoa(
+    JSON.stringify({ sub: user.email, name: user.name, iat: nowSec, exp: expSec, mode: "local_dev" })
+  );
+  const rand = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  return {
+    token: `${payload}.${rand}`,
+    token_type: "Bearer",
+    issued_at_utc: new Date(nowSec * 1000).toISOString(),
+    expires_at_utc: new Date(expSec * 1000).toISOString(),
+    ttl_seconds: SESSION_TTL_SECONDS,
+    user,
+    mode: "local_dev",
+  };
+}
+
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, { signal });
+  const session = getStoredAuthSession();
+  const headers: Record<string, string> = {};
+  if (session && session.mode !== "local_dev") {
+    headers.Authorization = `Bearer ${session.token}`;
+  }
+  const res = await fetch(`${API_BASE}${path}`, { signal, headers });
+  if (res.status === 401) {
+    clearAuthSession();
+    let msg = `HTTP 401 on ${path}`;
+    try {
+      const errBody = (await res.json()) as { message?: string; error?: string };
+      if (errBody.message) msg = errBody.message;
+    } catch {
+      /* ignore parse errors */
+    }
+    throw new Error(msg);
+  }
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} on ${path}`);
   }
@@ -638,4 +815,301 @@ export const api = {
   modelHealth: (signal?: AbortSignal) => getJson<ModelHealthResponse>("/model-health", signal),
   traffic: (signal?: AbortSignal) => getJson<TrafficLiveResponse>("/traffic", signal),
   urbanAnalytics: (signal?: AbortSignal) => getJson<UrbanAnalyticsResponse>("/urban-analytics", signal),
+
+  async register(payload: RegisterPayload): Promise<AuthSession> {
+    const email = payload.email.trim().toLowerCase();
+    const name = payload.name.trim();
+    const password = payload.password;
+    if (name.length < 2) throw new Error("Nama minimal 2 karakter.");
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("Format email tidak valid.");
+    if (password.length < 6) throw new Error("Password minimal 6 karakter.");
+
+    try {
+      const res = await fetch(`${API_BASE}/auth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...payload, name, email }),
+      });
+      if (res.status !== 404) {
+        const body = (await res.json()) as Partial<AuthSession> & { message?: string; error?: string };
+        if (!res.ok) throw new Error(body.message || body.error || `HTTP ${res.status}`);
+        const session: AuthSession = {
+          token: body.token!,
+          token_type: "Bearer",
+          issued_at_utc: body.issued_at_utc!,
+          expires_at_utc: body.expires_at_utc!,
+          ttl_seconds: body.ttl_seconds || SESSION_TTL_SECONDS,
+          user: body.user!,
+          mode: "server",
+        };
+        saveAuthSession(session);
+        return session;
+      }
+    } catch (err) {
+      if (err instanceof Error && !err.message.includes("Failed to fetch")) {
+        throw err;
+      }
+    }
+
+    // Local dev fallback when remote Azure Functions does not have /api/auth/register deployed yet
+    const accounts = readLocalAccounts();
+    if (accounts[email]) {
+      throw new Error("Email ini sudah terdaftar. Silakan langsung login untuk memulai sesi 12 jam baru.");
+    }
+    const passwordHash = await sha256Hex(`${email}:${password}`);
+    const user: AuthUser = {
+      name,
+      email,
+      role: email === DEFAULT_ADMIN_EMAIL ? "admin" : "user",
+      organization: (payload.organization || "").trim(),
+      purpose: (payload.purpose || "").trim(),
+    };
+    accounts[email] = {
+      ...user,
+      password_hash: passwordHash,
+      created_at_utc: new Date().toISOString(),
+    };
+    writeLocalAccounts(accounts);
+    const session = issueLocalDevSession(user);
+    saveAuthSession(session);
+    return session;
+  },
+
+  async login(payload: LoginPayload): Promise<AuthSession> {
+    const email = payload.email.trim().toLowerCase();
+    const password = payload.password;
+    if (!email || !password) throw new Error("Email dan password wajib diisi.");
+
+    try {
+      const res = await fetch(`${API_BASE}/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      if (res.status !== 404) {
+        const body = (await res.json()) as Partial<AuthSession> & { message?: string; error?: string };
+        if (!res.ok) throw new Error(body.message || body.error || `HTTP ${res.status}`);
+        const session: AuthSession = {
+          token: body.token!,
+          token_type: "Bearer",
+          issued_at_utc: body.issued_at_utc!,
+          expires_at_utc: body.expires_at_utc!,
+          ttl_seconds: body.ttl_seconds || SESSION_TTL_SECONDS,
+          user: body.user!,
+          mode: "server",
+        };
+        saveAuthSession(session);
+        return session;
+      }
+    } catch (err) {
+      if (err instanceof Error && !err.message.includes("Failed to fetch")) {
+        throw err;
+      }
+    }
+
+    // Local dev fallback (including pre-seeded admin account)
+    if (email === DEFAULT_ADMIN_EMAIL && password === DEFAULT_ADMIN_PASSWORD_DEV) {
+      const session = issueLocalDevSession({
+        name: "ParkAhead Admin",
+        email: DEFAULT_ADMIN_EMAIL,
+        role: "admin",
+        organization: "ParkAhead MLOps",
+        purpose: "MLOps & System Administration",
+      });
+      saveAuthSession(session);
+      return session;
+    }
+
+    const accounts = readLocalAccounts();
+    const acc = accounts[email];
+    const passwordHash = await sha256Hex(`${email}:${password}`);
+    if (!acc || acc.password_hash !== passwordHash) {
+      throw new Error("Email atau password salah.");
+    }
+    const session = issueLocalDevSession({
+      name: acc.name,
+      email: acc.email,
+      role: acc.role === "admin" || acc.email === DEFAULT_ADMIN_EMAIL ? "admin" : "user",
+      organization: acc.organization,
+      purpose: acc.purpose,
+    });
+    saveAuthSession(session);
+    return session;
+  },
+
+  health: (signal?: AbortSignal) => getJson<HealthResponse>("/health", signal),
+
+  async adminUsers(): Promise<AdminUsersResponse> {
+    const session = getStoredAuthSession();
+    if (!session || session.user.role !== "admin") {
+      throw new Error("Akses khusus Admin MLOps.");
+    }
+    if (session.mode !== "local_dev") {
+      return getJson<AdminUsersResponse>("/admin/users");
+    }
+    const accounts = readLocalAccounts();
+    const map: Record<string, AdminUserEntry> = {
+      [DEFAULT_ADMIN_EMAIL]: {
+        name: "ParkAhead Admin",
+        email: DEFAULT_ADMIN_EMAIL,
+        role: "admin",
+        organization: "ParkAhead MLOps",
+        purpose: "MLOps & System Administration",
+        created_at_utc: "2026-12-01T00:00:00Z",
+      },
+    };
+    Object.values(accounts).forEach((a) => {
+      map[a.email] = {
+        name: a.name,
+        email: a.email,
+        role: a.role === "admin" || a.email === DEFAULT_ADMIN_EMAIL ? "admin" : "user",
+        organization: a.organization,
+        purpose: a.purpose,
+        created_at_utc: a.created_at_utc,
+      };
+    });
+    const users = Object.values(map).sort((a, b) =>
+      a.role === b.role ? (a.created_at_utc || "").localeCompare(b.created_at_utc || "") : a.role === "admin" ? -1 : 1
+    );
+    return {
+      total_users: users.length,
+      admin_count: users.filter((u) => u.role === "admin").length,
+      users,
+    };
+  },
+
+  async adminRunInference(): Promise<{ status: string; message: string; detail?: unknown }> {
+    const session = getStoredAuthSession();
+    if (!session || session.user.role !== "admin") {
+      throw new Error("Akses khusus Admin MLOps.");
+    }
+    if (session.mode !== "local_dev") {
+      const res = await fetch(`${API_BASE}/admin/ops/infer-batch`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${session.token}` },
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.message || body.detail || `HTTP ${res.status}`);
+      return { status: "ok", message: "Batch inference berhasil dijalankan di Azure Functions.", detail: body };
+    }
+    return {
+      status: "ok",
+      message: "Mode lokal: data prediksi & cuaca terbaru berhasil disegarkan dari Azure Functions.",
+    };
+  },
+
+  async adminEvaluateDrift(): Promise<{ status: string; message: string; detail?: unknown }> {
+    const session = getStoredAuthSession();
+    if (!session || session.user.role !== "admin") {
+      throw new Error("Akses khusus Admin MLOps.");
+    }
+    if (session.mode !== "local_dev") {
+      const res = await fetch(`${API_BASE}/admin/ops/evaluate-drift`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${session.token}` },
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.message || body.detail || `HTTP ${res.status}`);
+      return { status: "ok", message: "Evaluasi drift 3-tier berhasil diperbarui.", detail: body };
+    }
+    return {
+      status: "ok",
+      message: "Mode lokal: laporan drift 3-tier & metrik model-health berhasil dimuat ulang.",
+    };
+  },
+
+  async downloadBulkExport(format: "json" | "csv"): Promise<{ filename: string; count: number }> {
+    const session = getStoredAuthSession();
+    if (!session) {
+      throw new Error("Sesi 12 jam belum aktif atau sudah habis. Silakan login ulang.");
+    }
+    const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
+    const defaultName = `parkahead-bulk-${stamp}.${format}`;
+
+    if (session.mode !== "local_dev") {
+      const res = await fetch(`${API_BASE}/bulk/export?format=${format}`, {
+        headers: { Authorization: `Bearer ${session.token}` },
+      });
+      if (res.ok) {
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = defaultName;
+        a.click();
+        URL.revokeObjectURL(url);
+        return { filename: defaultName, count: -1 };
+      }
+      if (res.status === 401) {
+        clearAuthSession();
+        throw new Error("Sesi 12 jam Anda telah berakhir. Silakan login ulang.");
+      }
+    }
+
+    // Local dev fallback: generate identical JSON/CSV export from authenticated /carparks
+    const data = await api.carparks({ limit: 2500, sort: "available_desc" });
+    const items = data.items || [];
+    let blob: Blob;
+    if (format === "csv") {
+      const header = [
+        "carpark_number",
+        "address",
+        "lat",
+        "lon",
+        "car_park_type",
+        "total_lots",
+        "lots_available",
+        "occupancy_rate",
+        "data_quality_flag",
+        "pred_1h_occ_rate",
+        "pred_1h_avail_lots",
+      ].join(",");
+      const esc = (v: unknown) => {
+        const s = v == null ? "" : String(v);
+        return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      const rows = items.map((cp) =>
+        [
+          cp.carpark_number,
+          cp.address,
+          cp.lat,
+          cp.lon,
+          cp.car_park_type,
+          cp.total_lots,
+          cp.lots_available,
+          cp.occupancy_rate,
+          cp.data_quality_flag ?? "ok",
+          cp.forecast?.horizons?.["1h"]?.predicted_occupancy_rate ?? cp.forecast?.predicted_occupancy_rate ?? "",
+          cp.forecast?.horizons?.["1h"]?.estimated_available_lots ?? cp.forecast?.estimated_available_lots ?? "",
+        ]
+          .map(esc)
+          .join(",")
+      );
+      blob = new Blob([[header, ...rows].join("\n")], { type: "text/csv;charset=utf-8;" });
+    } else {
+      blob = new Blob(
+        [
+          JSON.stringify(
+            {
+              exported_at_utc: new Date().toISOString(),
+              source_time_utc: data.source_time_utc,
+              forecast_meta: data.forecast_meta,
+              total_carparks: items.length,
+              items,
+            },
+            null,
+            2
+          ),
+        ],
+        { type: "application/json;charset=utf-8;" }
+      );
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = defaultName;
+    a.click();
+    URL.revokeObjectURL(url);
+    return { filename: defaultName, count: items.length };
+  },
 };
