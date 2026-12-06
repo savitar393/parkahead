@@ -18,7 +18,7 @@ import json
 import os
 import re
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -28,10 +28,9 @@ try:
     from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError
     from azure.storage.blob import ContentSettings
 except ImportError:  # Pure-Python unit test fallback without Azure SDK
-    class ResourceExistsError(Exception):  # type: ignore[no-redef]
-        pass
+    from api_handlers import ResourceNotFoundError
 
-    class ResourceNotFoundError(Exception):  # type: ignore[no-redef]
+    class ResourceExistsError(Exception):  # type: ignore[no-redef]
         pass
 
     class ContentSettings:  # type: ignore[no-redef]
