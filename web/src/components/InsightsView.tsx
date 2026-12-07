@@ -158,10 +158,9 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
         <section className="pa-card">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
             <div>
-              <h1 style={{ fontSize: 22, fontWeight: 800 }}>Insights &amp; Methodology</h1>
+              <h1 style={{ fontSize: 22, fontWeight: 800 }}>Insights &amp; Operations</h1>
               <p style={{ color: "var(--text-muted)", fontSize: 13.5, margin: "4px 0 0" }}>
-                Historical Singapore HDB parking patterns (Synapse Gold Parquet) and live MLops v2
-                observability.
+                Historical HDB demand, urban planning telemetry, model health, and user access.
               </p>
             </div>
 
@@ -204,77 +203,57 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
                 onClick={() => setSubTab("users")}
               >
                 <Users size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
-                Manajemen Pengguna ({usersData?.total_users ?? 0})
+                Users ({usersData?.total_users ?? 0})
               </button>
             </div>
           </div>
         </section>
 
+        <div key={subTab} className="pa-subview-enter">
         {subTab === "users" ? (
           <section className="pa-card">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 14 }}>
               <div>
                 <h2 style={{ margin: 0, fontSize: 17, display: "flex", alignItems: "center", gap: 8 }}>
-                  <Users size={18} color="#BEF264" /> Manajemen Pengguna &amp; Sesi 12 Jam ({usersData?.total_users ?? 0})
+                  <Users size={18} color="#BEF264" /> Registered Users ({usersData?.total_users ?? 0})
                 </h2>
                 <p style={{ margin: "4px 0 0", fontSize: 12.5, color: "var(--text-muted)" }}>
-                  Daftar akun terdaftar yang memiliki akses fitur penuh ParkAhead (sesi maksimal 12 jam per login).
+                  Accounts with full ParkAhead forecast and export access (12-hour sessions).
                 </p>
               </div>
               <button
                 type="button"
+                className="btn-secondary"
                 onClick={loadUsers}
                 disabled={loadingUsers}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                  padding: "7px 12px",
-                  borderRadius: 9,
-                  border: "1px solid var(--border, #334155)",
-                  background: "rgba(255,255,255,0.04)",
-                  color: "inherit",
-                  cursor: "pointer",
-                  fontSize: 12.5,
-                  fontWeight: 600,
-                }}
               >
                 <RefreshCw size={13} className={loadingUsers ? "spin" : ""} /> Refresh
               </button>
             </div>
 
             <div style={{ overflowX: "auto" }}>
-              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+              <table className="data-table">
                 <thead>
-                  <tr style={{ borderBottom: "1px solid var(--border, #263142)", textAlign: "left", color: "var(--text-muted)" }}>
-                    <th style={{ padding: "9px 10px" }}>Nama</th>
-                    <th style={{ padding: "9px 10px" }}>Email</th>
-                    <th style={{ padding: "9px 10px" }}>Role</th>
-                    <th style={{ padding: "9px 10px" }}>Instansi</th>
-                    <th style={{ padding: "9px 10px" }}>Keperluan</th>
+                  <tr>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>Role</th>
+                    <th>Organization</th>
+                    <th>Use Case</th>
                   </tr>
                 </thead>
                 <tbody>
                   {(usersData?.users ?? []).map((u) => (
-                    <tr key={u.email} style={{ borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
-                      <td style={{ padding: "9px 10px", fontWeight: 600 }}>{u.name}</td>
-                      <td style={{ padding: "9px 10px" }}><code>{u.email}</code></td>
-                      <td style={{ padding: "9px 10px" }}>
-                        <span
-                          style={{
-                            padding: "3px 8px",
-                            borderRadius: 99,
-                            fontSize: 11,
-                            fontWeight: 700,
-                            background: u.role === "admin" ? "rgba(190,242,100,0.18)" : "rgba(255,255,255,0.08)",
-                            color: u.role === "admin" ? "#BEF264" : "inherit",
-                          }}
-                        >
+                    <tr key={u.email}>
+                      <td style={{ fontWeight: 600 }}>{u.name}</td>
+                      <td><code>{u.email}</code></td>
+                      <td>
+                        <span className={`pill ${u.role === "admin" ? "pill-lime" : ""}`}>
                           {u.role.toUpperCase()}
                         </span>
                       </td>
-                      <td style={{ padding: "9px 10px", color: "var(--text-muted)" }}>{u.organization || "—"}</td>
-                      <td style={{ padding: "9px 10px", color: "var(--text-muted)" }}>{u.purpose || "—"}</td>
+                      <td style={{ color: "var(--text-muted)" }}>{u.organization || "—"}</td>
+                      <td style={{ color: "var(--text-muted)" }}>{u.purpose || "—"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1038,6 +1017,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
             </section>
           </>
         )}
+        </div>
       </div>
     </div>
   );

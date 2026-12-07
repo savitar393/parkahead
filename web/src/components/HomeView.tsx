@@ -213,21 +213,22 @@ export function HomeView({
         <section className="home-hero">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
             <div>
+              <span className="home-eyebrow">Singapore HDB Parking</span>
               <h1 className="home-heading" style={{ marginTop: 6 }}>
-                Where is your next visit?
+                Know before you drive.
               </h1>
               <p className="home-sub">
-                Enter the HDB block’s six-digit postal code and choose your arrival time to find visitor parking and a backup.
+                Check live HDB spaces and 1–3 hour AI forecasts before you leave.
               </p>
-              <a className="event-entry" href="#event"><CalendarDays size={16} /> Plan parking for an event</a>
+              <a className="event-entry" href="#event"><CalendarDays size={15} /> Plan event parking</a>
             </div>
             {weather && (
               <div className={`weather-chip num ${weather.is_raining ? "raining" : ""}`}>
                 {weather.is_raining ? <CloudRain size={14} /> : <Sun size={14} color="#FBBF24" />}
                 <span>
                   {weather.is_raining
-                    ? `Rain across SG (${weather.rainfall_island_mean_mm.toFixed(1)} mm/h)`
-                    : `Dry across SG (${weather.rainfall_island_mean_mm.toFixed(1)} mm/h)`}
+                    ? `SG Rain · ${weather.rainfall_island_mean_mm.toFixed(1)} mm/h`
+                    : `SG Dry · ${weather.rainfall_island_mean_mm.toFixed(1)} mm/h`}
                 </span>
               </div>
             )}
@@ -243,14 +244,14 @@ export function HomeView({
                 flexWrap: "wrap",
                 padding: "9px 12px",
                 borderRadius: "var(--radius-md)",
-                background: "rgba(56, 189, 248, 0.10)",
+                background: "var(--historical-dim)",
                 border: "1px solid rgba(56, 189, 248, 0.35)",
                 fontSize: 12.5,
               }}
             >
               <span style={{ display: "inline-flex", alignItems: "center", gap: 7, color: "var(--text)" }}>
                 <Umbrella size={15} color="#38BDF8" />
-                Active rain detected by NEA ({weather.raining_stations ?? 0} stations). Sheltered multi-storey or basement parking recommended.
+                Rain across SG ({weather.raining_stations ?? 0} stations) — sheltered lots recommended.
               </span>
               <button
                 type="button"
@@ -258,7 +259,7 @@ export function HomeView({
                 style={{ padding: "5px 10px", fontSize: 12, borderColor: "rgba(56,189,248,0.45)", color: "var(--historical)" }}
                 onClick={() => onStartSearch(query, null, mode, horizon, true)}
               >
-                Show sheltered only
+                Sheltered only
               </button>
             </div>
           )}
@@ -271,8 +272,8 @@ export function HomeView({
                   type="search"
                   value={query}
                   onChange={(e) => { setQuery(e.target.value); setVisitPostal(null); }}
-                  placeholder="Postal code, MRT, mall, hospital, area, or car park code"
-                  aria-label="Postal code, MRT, mall, hospital, area, or car park code"
+                  placeholder="Postal code, MRT, mall, area, or car park code..."
+                  aria-label="Search destination or car park"
                 />
               </div>
               <button
@@ -281,7 +282,7 @@ export function HomeView({
                 onClick={handleUseLocation}
                 disabled={locating}
               >
-                <LocateFixed size={15} /> {locating ? "Locating..." : "Use my location"}
+                <LocateFixed size={15} /> {locating ? "Locating..." : "Near me"}
               </button>
               <button type="submit" className="btn-primary">
                 Find parking <ArrowRight size={16} />
@@ -369,7 +370,7 @@ export function HomeView({
                   marginBottom: 8,
                 }}
               >
-                When do you need parking?
+                Arrival time
               </div>
               <div className="time-choice-grid">
                 <button
@@ -380,7 +381,7 @@ export function HomeView({
                 >
                   <div>
                     <div style={{ fontWeight: 700, fontSize: 13.5, color: "var(--text)" }}>
-                      Right now
+                      Now
                     </div>
                     <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2 }} className="num">
                       {formatSgtHour(sourceTimeUtc)}
@@ -404,11 +405,11 @@ export function HomeView({
                       }}
                     >
                       <div>
-                        <div style={{ fontWeight: 700, fontSize: 13.5, color: "var(--text)" }}>
-                          {targetIso ? formatSgtHour(targetIso) : `+${h}h forecast`}
+                        <div style={{ fontWeight: 700, fontSize: 13.5, color: "var(--text)" }} className="num">
+                          +{h}h
                         </div>
                         <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2 }} className="num">
-                          {h}-hour forecast
+                          {targetIso ? formatSgtHour(targetIso) : `${h}h ahead`}
                         </div>
                       </div>
                       <Sparkles size={16} color={isSelected ? "#A78BFA" : "#94A3B8"} />
@@ -474,10 +475,10 @@ export function HomeView({
             }}
           >
             <span>
-              HDB + NEA Open Data · Updated <strong className="num">{formatSgtShort(sourceTimeUtc)}</strong>
+              HDB &amp; NEA live · Updated <strong className="num">{formatSgtShort(sourceTimeUtc)}</strong>
             </span>
             <span className="pill pill-forecast">
-              <Sparkles size={11} /> {forecastMeta?.model_type ?? "LightGBM"} · Multi-Horizon +1h/+2h/+3h · P10–P90 Bands
+              <Sparkles size={11} /> AI Forecast · +1h to +3h
             </span>
           </div>
         </section>
@@ -497,7 +498,7 @@ export function HomeView({
             </div>
 
             {savedPlaces.length > 0 ? (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div className="pa-stagger" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {savedPlaces.slice(0, 4).map((sp) => {
                   const cp = carparkMap.get(sp.carpark_number);
                   const curLots = cp?.lots_available ?? null;
@@ -544,8 +545,7 @@ export function HomeView({
                   fontSize: 13,
                 }}
               >
-                Save frequent spots like <strong>Near home</strong> or <strong>Work</strong> from any
-                car park card to see live and multi-hour predicted lots right here — no account needed.
+                Bookmark frequent stops like <strong>Home</strong> or <strong>Work</strong> to track live and predicted spaces here.
               </div>
             )}
 
@@ -593,7 +593,7 @@ export function HomeView({
               </button>
             </div>
 
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <div className="pa-stagger" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               {topSpotlight.map(({ carpark: cp }) => {
                 const curRate = currentAvailabilityRate(cp);
                 const predRate = forecastAvailabilityRate(cp, horizon);

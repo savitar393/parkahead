@@ -56,8 +56,7 @@ export function SavedView({
                 <h1 style={{ fontSize: 22, fontWeight: 800 }}>Saved Places</h1>
               </div>
               <p style={{ color: "var(--text-muted)", fontSize: 13.5, margin: "6px 0 0" }}>
-                Quickly check current and +1h predicted lots for your regular destinations. Stored
-                privately in your browser (no login required).
+                Pin frequent destinations to check live spaces and 1-hour forecasts in one glance.
               </p>
             </div>
             <button type="button" className="btn-secondary" onClick={onGoExplore}>
@@ -69,17 +68,16 @@ export function SavedView({
         {savedPlaces.length === 0 ? (
           <div className="pa-card" style={{ textAlign: "center", padding: "44px 20px" }}>
             <Bookmark size={28} color="#94A3B8" style={{ marginBottom: 10 }} />
-            <h2 style={{ fontSize: 16 }}>No saved car parks yet</h2>
-            <p style={{ color: "var(--text-muted)", fontSize: 13, maxWidth: 420, margin: "6px auto 16px" }}>
-              Tap the bookmark icon on any car park in Explore or Car Park Details to pin places like{" "}
-              <strong>Near home</strong>, <strong>Work</strong>, or <strong>Shopping</strong>.
+            <h2 style={{ fontSize: 16 }}>No saved places yet</h2>
+            <p style={{ color: "var(--text-muted)", fontSize: 13, maxWidth: 380, margin: "6px auto 16px" }}>
+              Bookmark any car park in Explore to pin stops like <strong>Near home</strong> or <strong>Work</strong>.
             </p>
             <button type="button" className="btn-primary" onClick={onGoExplore}>
-              <Compass size={15} /> Find car parks to save
+              <Compass size={15} /> Explore map
             </button>
           </div>
         ) : (
-          <div className="two-col">
+          <div className="two-col pa-stagger">
             {savedPlaces.map((sp) => {
               const cp = carparkMap.get(sp.carpark_number);
               const curRate = cp ? currentAvailabilityRate(cp) : null;

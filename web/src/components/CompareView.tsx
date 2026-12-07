@@ -19,6 +19,7 @@ import {
   forecastAvailableLots,
   forecastConfidenceBand,
   formatDistance,
+  formatFacilityLabel,
   formatSgtShort,
   googleMapsDirectionsUrl,
   haversineMeters,
@@ -100,8 +101,7 @@ export function CompareView({
                 <h1 style={{ fontSize: 22, fontWeight: 800 }}>Compare Car Parks</h1>
               </div>
               <p style={{ color: "var(--text-muted)", fontSize: 13.5, margin: "6px 0 0" }}>
-                Compare up to 3 HDB car parks side-by-side across live lots, +1h/+2h/+3h forecasts,
-                80% confidence ranges, and gantry/facility specs.
+                Compare up to 3 HDB car parks side by side across live spaces, +1h–+3h forecasts, and facility specs.
               </p>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
@@ -174,17 +174,16 @@ export function CompareView({
         {selected.length === 0 ? (
           <div className="pa-card" style={{ textAlign: "center", padding: "40px 20px" }}>
             <Scale size={28} color="#94A3B8" style={{ marginBottom: 10 }} />
-            <h2 style={{ fontSize: 16 }}>No car parks selected for comparison yet</h2>
-            <p style={{ color: "var(--text-muted)", fontSize: 13, maxWidth: 440, margin: "6px auto 16px" }}>
-              Use the search box above, click the scale icon on any car park in Explore, or auto-fill
-              the top 3 recommended locations.
+            <h2 style={{ fontSize: 16 }}>Nothing to compare yet</h2>
+            <p style={{ color: "var(--text-muted)", fontSize: 13, maxWidth: 400, margin: "6px auto 16px" }}>
+              Pick car parks above, tap Compare on any map card, or load the top 3 matches automatically.
             </p>
             <button type="button" className="btn-primary" onClick={onAutoFillTop3}>
-              <Sparkles size={15} /> Compare top 3 recommended
+              <Sparkles size={15} /> Compare top 3
             </button>
           </div>
         ) : (
-          <div className="compare-columns">
+          <div className="compare-columns pa-stagger">
             {selected.map((cp) => {
               const isBest = cp.carpark_number === bestId;
               const curRate = currentAvailabilityRate(cp);
@@ -314,15 +313,15 @@ export function CompareView({
                     </div>
                     <div className="compare-row">
                       <span style={{ color: "var(--text-muted)" }}>Type</span>
-                      <span>{cp.car_park_type ?? "—"}</span>
+                      <span>{formatFacilityLabel(cp.car_park_type)}</span>
                     </div>
                     <div className="compare-row">
                       <span style={{ color: "var(--text-muted)" }}>Night parking</span>
-                      <span>{cp.night_parking ?? "—"}</span>
+                      <span>{formatFacilityLabel(cp.night_parking)}</span>
                     </div>
                     <div className="compare-row">
                       <span style={{ color: "var(--text-muted)" }}>Free parking</span>
-                      <span>{cp.free_parking ?? "—"}</span>
+                      <span>{formatFacilityLabel(cp.free_parking)}</span>
                     </div>
                     <div className="compare-row">
                       <span style={{ color: "var(--text-muted)" }}>Gantry height</span>

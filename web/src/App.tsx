@@ -50,13 +50,13 @@ import {
 type PageId = "home" | "explore" | "forecast" | "compare" | "insights" | "saved" | "access";
 
 const PAGE_LABELS: Record<PageId, string> = {
-  home: "Home & Rekomendasi",
-  explore: "Explore Peta",
-  forecast: "Forecast AI (+1h/+2h/+3h)",
-  compare: "Compare Parkiran",
-  insights: "Insights & Admin",
+  home: "Home",
+  explore: "Explore Map",
+  forecast: "AI Forecast",
+  compare: "Compare",
+  insights: "Insights",
   saved: "Saved Places",
-  access: "Masuk / Daftar",
+  access: "Sign in",
 };
 
 export default function App() {
@@ -172,7 +172,7 @@ export default function App() {
       if (!authSession && target !== "explore") {
         setPendingPage(target === "access" ? null : target);
         setLockedFeatureLabel(target === "access" ? null : PAGE_LABELS[target]);
-        setAuthInitialTab(sessionExpiredNotice ? "login" : "register");
+        setAuthInitialTab(target === "access" || sessionExpiredNotice ? "login" : "register");
         setPage("access");
         return;
       }
@@ -310,7 +310,7 @@ export default function App() {
     { id: "compare", label: "Compare", icon: <Scale size={18} />, badge: isAuthenticated ? (compareIds.length || undefined) : undefined, locked: !isAuthenticated },
     { id: "saved", label: "Saved", icon: <Bookmark size={18} />, badge: isAuthenticated ? (savedPlaces.length || undefined) : undefined, locked: !isAuthenticated },
     ...(isAdmin ? [{ id: "insights" as PageId, label: "Insights", icon: <BarChart3 size={18} /> }] : []),
-    ...(!isAuthenticated ? [{ id: "access" as PageId, label: "Masuk / Daftar", icon: <KeyRound size={18} /> }] : []),
+    ...(!isAuthenticated ? [{ id: "access" as PageId, label: "Sign in", icon: <KeyRound size={18} /> }] : []),
   ];
 
   const mobileNavItems: Array<{ id: PageId; label: string; icon: React.ReactNode }> = [
@@ -319,7 +319,7 @@ export default function App() {
     { id: "forecast", label: "Forecast", icon: <Sparkles size={18} /> },
     isAuthenticated
       ? { id: "saved", label: "Saved", icon: <Bookmark size={18} /> }
-      : { id: "access", label: "Masuk", icon: <KeyRound size={18} /> },
+      : { id: "access", label: "Sign in", icon: <KeyRound size={18} /> },
     ...(isAdmin ? [{ id: "insights" as PageId, label: "Insights", icon: <BarChart3 size={18} /> }] : []),
   ];
 
@@ -404,15 +404,15 @@ export default function App() {
 
                 <div
                   className="pa-freshness-box num"
-                  title={`${isStale ? "Data delayed" : "Latest observation"} · Updated ${formatSgtHour(sourceTimeUtc)} · Forecast ${horizonsLabel}`}
+                  title={`${isStale ? "Feed delayed" : "Live feed"} · Updated ${formatSgtHour(sourceTimeUtc)} · Forecast ${horizonsLabel}`}
                 >
                   <div className="pa-status-row">
                     <span className="pa-status-left">
                       <span
-                        className="pa-dot"
+                        className={`pa-dot ${!isStale ? "pa-dot-live" : ""}`}
                         style={{ background: isStale ? "var(--avail-mod)" : "var(--avail-high)" }}
                       />
-                      <span className="pa-rail-fade">{isStale ? "Data delayed" : "Latest observation"}</span>
+                      <span className="pa-rail-fade">{isStale ? "Feed delayed" : "Live feed"}</span>
                     </span>
                     <button
                       type="button"
@@ -420,7 +420,7 @@ export default function App() {
                       onClick={fetchCore}
                       disabled={loading}
                       aria-label="Refresh availability data"
-                      title="Refresh availability data"
+                      title="Refresh availability"
                     >
                       <RefreshCw size={12} className={loading ? "spin" : ""} />
                     </button>
@@ -428,12 +428,13 @@ export default function App() {
                   <div className="pa-freshness-extra">
                     <div className="pa-freshness-details">
                       <div>Updated {formatSgtHour(sourceTimeUtc)}</div>
-                      <div style={{ color: "var(--forecast)" }}>
-                        Forecast {horizonsLabel} · {formatSgtHour(forecastMeta?.target_slot_sgt)}
-                      </div>
+                      {isAuthenticated && (
+                        <div style={{ color: "var(--forecast)" }}>
+                          Forecast {horizonsLabel} · {formatSgtHour(forecastMeta?.target_slot_sgt)}
+                        </div>
+                      )}
                       <div style={{ fontSize: 10.5, color: "var(--text-subtle)" }}>
-                        {forecastMeta?.model_type ?? "LightGBM"} ·{" "}
-                        {cohortCount ? `${cohortCount.toLocaleString()} cohort` : `${carparks.length.toLocaleString()} lots`}
+                        {(cohortCount ?? carparks.length).toLocaleString()} active lots
                       </div>
                     </div>
                   </div>
@@ -442,28 +443,17 @@ export default function App() {
                 {isAuthenticated && authSession && (
                   <button
                     type="button"
+                    className="btn-danger-soft"
                     onClick={handleLogout}
-                    title="Keluar"
-                    aria-label="Keluar dari akun"
+                    title="Sign out"
+                    aria-label="Sign out"
                     style={{
                       width: "100%",
-                      marginTop: 8,
-                      padding: "9px 12px",
-                      borderRadius: 10,
-                      border: "1px solid rgba(248, 113, 113, 0.38)",
-                      background: "rgba(248, 113, 113, 0.1)",
-                      color: "#fca5a5",
-                      cursor: "pointer",
-                      display: "flex",
-                      alignItems: "center",
                       justifyContent: railCollapsed ? "center" : "flex-start",
-                      gap: 8,
-                      fontWeight: 600,
-                      fontSize: 13,
                     }}
                   >
-                    <LogOut size={16} style={{ flexShrink: 0 }} />
-                    <span className="pa-rail-fade">Keluar</span>
+                    <LogOut size={15} style={{ flexShrink: 0 }} />
+                    <span className="pa-rail-fade">Sign out</span>
                   </button>
                 )}
               </div>
@@ -477,113 +467,115 @@ export default function App() {
         {error && (
           <div className="pa-alert-strip" role="alert">
             <AlertTriangle size={14} />
-            <span>Connection warning: {error}. Showing last cached availability if available.</span>
+            <span>Live feed interrupted — showing cached data.</span>
           </div>
         )}
 
-        {page === "home" && isAuthenticated && (
-          <HomeView
-            carparks={carparks}
-            loading={loading}
-            forecastMeta={forecastMeta}
-            sourceTimeUtc={sourceTimeUtc}
-            weather={weather}
-            savedPlaces={savedPlaces}
-            recentSearches={recentSearches}
-            mode={mode}
-            horizon={horizon}
-            onModeChange={setMode}
-            onHorizonChange={setHorizon}
-            onStartSearch={handleStartSearch}
-            onOpenCarpark={handleOpenCarpark}
-            onNavigateTab={(t) => navigateTo(t)}
-          />
-        )}
+        <div key={isAuthenticated ? page : page === "explore" ? "guest-explore" : "guest-auth"} className="pa-view-stage">
+          {page === "home" && isAuthenticated && (
+            <HomeView
+              carparks={carparks}
+              loading={loading}
+              forecastMeta={forecastMeta}
+              sourceTimeUtc={sourceTimeUtc}
+              weather={weather}
+              savedPlaces={savedPlaces}
+              recentSearches={recentSearches}
+              mode={mode}
+              horizon={horizon}
+              onModeChange={setMode}
+              onHorizonChange={setHorizon}
+              onStartSearch={handleStartSearch}
+              onOpenCarpark={handleOpenCarpark}
+              onNavigateTab={(t) => navigateTo(t)}
+            />
+          )}
 
-        {page === "explore" && (
-          <ExploreView
-            carparks={carparks}
-            forecastMeta={forecastMeta}
-            sourceTimeUtc={sourceTimeUtc}
-            weather={weather}
-            mode={isAuthenticated ? mode : "now"}
-            horizon={horizon}
-            shelteredOnly={shelteredQuickFilter}
-            onShelteredOnlyChange={setShelteredQuickFilter}
-            onModeChange={setMode}
-            onHorizonChange={setHorizon}
-            anchor={anchor}
-            onAnchorChange={setAnchor}
-            searchText={searchText}
-            onSearchTextChange={setSearchText}
-            selectedId={selectedId}
-            onSelectId={setSelectedId}
-            savedPlaces={savedPlaces}
-            onToggleSave={handleToggleSave}
-            compareIds={compareIds}
-            onToggleCompare={handleToggleCompare}
-            mapOnlyGuest={!isAuthenticated}
-            onRequestAuth={handleRequestAuth}
-          />
-        )}
+          {page === "explore" && (
+            <ExploreView
+              carparks={carparks}
+              forecastMeta={forecastMeta}
+              sourceTimeUtc={sourceTimeUtc}
+              weather={weather}
+              mode={isAuthenticated ? mode : "now"}
+              horizon={horizon}
+              shelteredOnly={shelteredQuickFilter}
+              onShelteredOnlyChange={setShelteredQuickFilter}
+              onModeChange={setMode}
+              onHorizonChange={setHorizon}
+              anchor={anchor}
+              onAnchorChange={setAnchor}
+              searchText={searchText}
+              onSearchTextChange={setSearchText}
+              selectedId={selectedId}
+              onSelectId={setSelectedId}
+              savedPlaces={savedPlaces}
+              onToggleSave={handleToggleSave}
+              compareIds={compareIds}
+              onToggleCompare={handleToggleCompare}
+              mapOnlyGuest={!isAuthenticated}
+              onRequestAuth={handleRequestAuth}
+            />
+          )}
 
-        {page === "forecast" && isAuthenticated && (
-          <ForecastView
-            carparks={carparks}
-            forecastMeta={forecastMeta}
-            horizon={horizon}
-            onHorizonChange={setHorizon}
-            onOpenCarpark={handleOpenCarpark}
-          />
-        )}
+          {page === "forecast" && isAuthenticated && (
+            <ForecastView
+              carparks={carparks}
+              forecastMeta={forecastMeta}
+              horizon={horizon}
+              onHorizonChange={setHorizon}
+              onOpenCarpark={handleOpenCarpark}
+            />
+          )}
 
-        {page === "compare" && isAuthenticated && (
-          <CompareView
-            carparks={carparks}
-            compareIds={compareIds}
-            anchor={anchor}
-            forecastMeta={forecastMeta}
-            horizon={horizon}
-            onAddCompare={handleToggleCompare}
-            onRemoveCompare={handleToggleCompare}
-            onClearCompare={() => setCompareIds([])}
-            onAutoFillTop3={handleAutoFillCompare}
-            onOpenCarpark={handleOpenCarpark}
-          />
-        )}
+          {page === "compare" && isAuthenticated && (
+            <CompareView
+              carparks={carparks}
+              compareIds={compareIds}
+              anchor={anchor}
+              forecastMeta={forecastMeta}
+              horizon={horizon}
+              onAddCompare={handleToggleCompare}
+              onRemoveCompare={handleToggleCompare}
+              onClearCompare={() => setCompareIds([])}
+              onAutoFillTop3={handleAutoFillCompare}
+              onOpenCarpark={handleOpenCarpark}
+            />
+          )}
 
-        {page === "insights" && isAdmin && (
-          <InsightsView
-            summary={summary}
-            modelHealth={modelHealth}
-            onOpenCarpark={handleOpenCarpark}
-          />
-        )}
+          {page === "insights" && isAdmin && (
+            <InsightsView
+              summary={summary}
+              modelHealth={modelHealth}
+              onOpenCarpark={handleOpenCarpark}
+            />
+          )}
 
-        {page === "saved" && isAuthenticated && (
-          <SavedView
-            carparks={carparks}
-            savedPlaces={savedPlaces}
-            compareIds={compareIds}
-            onUpdateTag={(id, tag) => handleToggleSave(id, tag)}
-            onRemoveSaved={(id) => handleToggleSave(id)}
-            onToggleCompare={handleToggleCompare}
-            onOpenCarpark={handleOpenCarpark}
-            onGoExplore={() => setPage("explore")}
-          />
-        )}
+          {page === "saved" && isAuthenticated && (
+            <SavedView
+              carparks={carparks}
+              savedPlaces={savedPlaces}
+              compareIds={compareIds}
+              onUpdateTag={(id, tag) => handleToggleSave(id, tag)}
+              onRemoveSaved={(id) => handleToggleSave(id)}
+              onToggleCompare={handleToggleCompare}
+              onOpenCarpark={handleOpenCarpark}
+              onGoExplore={() => setPage("explore")}
+            />
+          )}
 
-        {!isAuthenticated && page !== "explore" && (
-          <BulkAccessView
-            session={authSession}
-            initialTab={authInitialTab}
-            expiredNotice={sessionExpiredNotice}
-            lockedFeatureLabel={lockedFeatureLabel}
-            onAuthenticated={handleAuthenticated}
-            onLogout={handleLogout}
-            onBackToMap={() => setPage("explore")}
-          />
-        )}
+          {!isAuthenticated && page !== "explore" && (
+            <BulkAccessView
+              session={authSession}
+              initialTab={authInitialTab}
+              expiredNotice={sessionExpiredNotice}
+              lockedFeatureLabel={lockedFeatureLabel}
+              onAuthenticated={handleAuthenticated}
+              onLogout={handleLogout}
+              onBackToMap={() => setPage("explore")}
+            />
+          )}
+        </div>
 
         {/* Mobile Floating Compare Button when items queued */}
         {isAuthenticated && compareIds.length > 0 && page !== "compare" && (
@@ -606,8 +598,12 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile 5-Item Bottom Navigation */}
-      <nav className="pa-mobile-nav" aria-label="Mobile navigation">
+      {/* Mobile Bottom Navigation */}
+      <nav
+        className="pa-mobile-nav"
+        aria-label="Mobile navigation"
+        style={{ gridTemplateColumns: `repeat(${mobileNavItems.length}, 1fr)` }}
+      >
         {mobileNavItems.map((item) => (
           <button
             key={item.id}

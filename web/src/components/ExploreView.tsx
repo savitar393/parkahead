@@ -3,7 +3,6 @@ import {
   SlidersHorizontal,
   Bookmark,
   Scale,
-  Sparkles,
   TrendingUp,
   TrendingDown,
   MapPin,
@@ -17,6 +16,7 @@ import {
   Lock,
   LogIn,
   UserPlus,
+  X,
 } from "lucide-react";
 import type {
   CarparkItem,
@@ -37,6 +37,7 @@ import {
   forecastAvailableLots,
   forecastConfidenceBand,
   formatDistance,
+  formatFacilityLabel,
   isShelteredCarpark,
   parkingConfidenceVerdict,
   projectCarparkForVehicle,
@@ -281,78 +282,40 @@ export const ExploreView = memo(function ExploreView({
       ? carparks.find((c) => c.carpark_number === selectedId) ?? null
       : null;
     const guestRate = guestSelected ? currentAvailabilityRate(guestSelected) : null;
-    const guestTier = guestSelected
-      ? availabilityTier(guestRate)
-      : null;
+    const guestTier = guestSelected ? availabilityTier(guestRate) : null;
 
     return (
-      <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: "calc(100vh - 16px)" }}>
-        {/* Public Front Header: ParkAhead + Classification Legend */}
-        <section
-          style={{
-            padding: "14px 20px 14px calc(20px + var(--map-nav-inset, 0px))",
-            background: "linear-gradient(135deg, rgba(15,23,42,0.96), rgba(17,24,39,0.92))",
-            borderBottom: "1px solid var(--border, #263142)",
-          }}
-        >
-          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 14 }}>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: "0.06em", color: "#38bdf8", textTransform: "uppercase" }}>
-                Apa itu ParkAhead?
-              </div>
-              <h1 style={{ margin: "3px 0 8px", fontSize: 19, lineHeight: 1.25 }}>
-                Peta Klasifikasi &amp; Prediksi Ketersediaan Parkir HDB Singapura
-              </h1>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 12, fontSize: 11.5, opacity: 0.9 }}>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                  <span style={{ width: 9, height: 9, borderRadius: "50%", background: "#22c55e" }} /> Tersedia (&gt;35%)
-                </span>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                  <span style={{ width: 9, height: 9, borderRadius: "50%", background: "#f59e0b" }} /> Sedang (15–35%)
-                </span>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                  <span style={{ width: 9, height: 9, borderRadius: "50%", background: "#ef4444" }} /> Hampir Penuh (&lt;15%)
-                </span>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                  <span style={{ width: 9, height: 9, borderRadius: "50%", background: "#94a3b8" }} /> Sensor Macet / Tidak Aktif
-                </span>
-              </div>
-            </div>
+      <div className="guest-explore-shell">
+        <section className="guest-map-bar">
+          <div className="guest-map-title-group">
+            <span className="guest-map-eyebrow">Singapore HDB Parking</span>
+            <h1 className="guest-map-heading">Know before you drive.</h1>
+            <span className="guest-map-sub">
+              Live spaces across {carparks.length > 0 ? carparks.length.toLocaleString() : "1,800+"} lots. Sign in to unlock 1–3h AI forecasts &amp; fees.
+            </span>
+          </div>
 
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => onRequestAuth?.("register", "Fitur Lengkap ParkAhead")}
-                style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "9px 14px", fontSize: 13 }}
-              >
-                <UserPlus size={15} /> Daftar
-              </button>
-              <button
-                type="button"
-                onClick={() => onRequestAuth?.("login", "Fitur Lengkap ParkAhead")}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                  padding: "9px 14px",
-                  borderRadius: 10,
-                  border: "1px solid var(--border, #334155)",
-                  background: "rgba(255,255,255,0.05)",
-                  color: "inherit",
-                  cursor: "pointer",
-                  fontWeight: 600,
-                  fontSize: 13,
-                }}
-              >
-                <LogIn size={15} /> Masuk (Login)
-              </button>
-            </div>
+          <div className="guest-map-actions">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => onRequestAuth?.("login", "Full Access")}
+              style={{ padding: "8px 14px" }}
+            >
+              <LogIn size={14} /> Sign in
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => onRequestAuth?.("register", "AI Forecasts & Fees")}
+              style={{ padding: "8px 15px" }}
+            >
+              <UserPlus size={14} /> Get started
+            </button>
           </div>
         </section>
 
-        {/* Full-Width Map Classification Only */}
-        <div style={{ position: "relative", flex: 1, minHeight: 460 }}>
+        <div style={{ position: "relative", flex: 1, minHeight: 440 }}>
           <CarparkMap
             items={carparks}
             selectedId={selectedId}
@@ -363,79 +326,65 @@ export const ExploreView = memo(function ExploreView({
             supportedHorizons={[]}
             vehicle="C"
             searchText=""
-            onSearchTextChange={() => { }}
-            onSearchSubmit={() => onRequestAuth?.("register", "Pencarian & Filter Parkir")}
-            onSelectAnchor={() => onRequestAuth?.("register", "Pencarian & Filter Parkir")}
-            onClearAnchor={() => { }}
+            onSearchTextChange={() => {}}
+            onSearchSubmit={() => onRequestAuth?.("register", "Search & Filters")}
+            onSelectAnchor={() => onRequestAuth?.("register", "Search & Filters")}
+            onClearAnchor={() => {}}
             onModeChange={(nextMode) => {
               if (nextMode === "forecast") {
-                onRequestAuth?.("register", "Prediksi AI (+1h/+2h/+3h)");
+                onRequestAuth?.("register", "AI Forecast");
               }
             }}
-            onHorizonChange={() => onRequestAuth?.("register", "Prediksi AI (+1h/+2h/+3h)")}
+            onHorizonChange={() => onRequestAuth?.("register", "AI Forecast")}
             onSelect={onSelectId}
           />
 
           {guestSelected && (
-            <div
-              style={{
-                position: "absolute",
-                left: "calc(16px + var(--map-nav-inset, 0px))",
-                bottom: 20,
-                zIndex: 800,
-                maxWidth: 340,
-                background: "rgba(15, 23, 42, 0.96)",
-                border: "1px solid var(--border, #334155)",
-                borderRadius: 14,
-                padding: 14,
-                boxShadow: "0 12px 28px rgba(0,0,0,0.45)",
-              }}
-            >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                <strong style={{ fontSize: 14 }}>{guestSelected.carpark_number}</strong>
+            <div key={guestSelected.carpark_number} className="guest-preview-card">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                    <strong className="num" style={{ fontSize: 15 }}>{guestSelected.carpark_number}</strong>
+                    {guestSelected.car_park_type && (
+                      <span className="pill" style={{ fontSize: 10.5, padding: "2px 7px" }}>
+                        {formatFacilityLabel(guestSelected.car_park_type)}
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 3 }}>
+                    {guestSelected.address || "HDB Car Park"}
+                  </div>
+                </div>
                 <button
                   type="button"
+                  className="btn-ghost"
+                  style={{ padding: 4 }}
                   onClick={() => onSelectId(null)}
-                  style={{ background: "none", border: "none", color: "inherit", opacity: 0.7, cursor: "pointer", fontSize: 12 }}
+                  aria-label="Close preview"
                 >
-                  Tutup
+                  <X size={14} />
                 </button>
               </div>
-              <div style={{ fontSize: 12, opacity: 0.8, marginTop: 3 }}>
-                {guestSelected.address || "HDB Carpark"} · {guestSelected.car_park_type || "HDB"}
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontSize: 12.5 }}>
+
+              <div className="num" style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 11, fontSize: 13 }}>
                 <span
-                  style={{
-                    width: 10,
-                    height: 10,
-                    borderRadius: "50%",
-                    background: guestTier ? tierColor(guestTier) : "#94a3b8",
-                  }}
+                  className="pa-dot"
+                  style={{ width: 9, height: 9, background: guestTier ? tierColor(guestTier) : "var(--unavailable)" }}
                 />
-                <span>
-                  Lot tersedia:{" "}
-                  <strong>
-                    {guestSelected.lots_available ?? "—"} / {guestSelected.total_lots ?? "—"}
-                  </strong>
-                </span>
+                <span style={{ color: "var(--text-muted)" }}>Available now:</span>
+                <strong style={{ color: guestTier ? tierColor(guestTier) : "var(--text)" }}>
+                  {guestSelected.lots_available ?? "—"}
+                </strong>
+                <span style={{ color: "var(--text-subtle)" }}>/ {guestSelected.total_lots ?? "—"}</span>
               </div>
+
               <button
                 type="button"
                 className="btn-primary"
-                onClick={() => onRequestAuth?.("register", `Detail & Prediksi ${guestSelected.carpark_number}`)}
-                style={{
-                  width: "100%",
-                  marginTop: 10,
-                  padding: "8px 12px",
-                  fontSize: 12,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 6,
-                }}
+                onClick={() => onRequestAuth?.("register", `${guestSelected.carpark_number} AI Forecast`)}
+                style={{ width: "100%", marginTop: 12, padding: "9px 12px", fontSize: 12.5 }}
               >
-                <Lock size={13} /> Masuk / Daftar untuk Detail &amp; Prediksi AI
+                <Lock size={13} /> Unlock +1h–+3h forecast &amp; fees
               </button>
             </div>
           )}
@@ -478,21 +427,11 @@ export const ExploreView = memo(function ExploreView({
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
             <div style={{ minWidth: 0 }}>
               <h2 style={{ fontSize: 15, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {anchor ? `Near ${anchor.label}` : "Recommended Parking"}
+                {anchor ? `Near ${anchor.label}` : "Best Matches"}
               </h2>
               <div style={{ fontSize: 12, color: "var(--text-muted)" }} className="num">
-                {ranked.length.toLocaleString()} carparks ·{" "}
-                {vehicle === "Y"
-                  ? mode === "forecast"
-                    ? `Motorcycle (Y) · +${horizon}h LightGBM`
-                    : "Motorcycle (Y) · live & ML"
-                  : vehicle === "H"
-                    ? mode === "forecast"
-                      ? `Heavy (H) · +${horizon}h LightGBM`
-                      : "Heavy (H) · live & ML"
-                    : mode === "forecast"
-                      ? `Ranked by +${horizon}h forecast`
-                      : "Ranked by latest observation"}
+                {ranked.length.toLocaleString()} lots ·{" "}
+                {mode === "forecast" ? `+${horizon}h forecast` : "Live now"}
               </div>
             </div>
             <button
@@ -579,142 +518,149 @@ export const ExploreView = memo(function ExploreView({
             </button>
           </div>
 
-          {showFilters && (
-            <div className="filter-drawer">
-              <div className="filter-grid">
-                <div>
-                  <label style={{ display: "block", color: "var(--text-muted)", marginBottom: 4 }}>
-                    Car park type
-                  </label>
-                  <select
-                    className="select-field"
-                    value={carparkType}
-                    onChange={(e) => setCarparkType(e.target.value)}
-                  >
-                    <option value="">All types</option>
-                    <option value="MULTI-STOREY CAR PARK">Multi-storey</option>
-                    <option value="SURFACE CAR PARK">Surface</option>
-                    <option value="BASEMENT CAR PARK">Basement</option>
-                    <option value="COVERED CAR PARK">Covered</option>
-                  </select>
-                </div>
-                <div>
-                  <label style={{ display: "block", color: "var(--text-muted)", marginBottom: 4 }}>
-                    Min gantry height
-                  </label>
-                  <select
-                    className="select-field"
-                    value={minGantryM}
-                    onChange={(e) => setMinGantryM(Number(e.target.value))}
-                  >
-                    <option value={0}>Any clearance</option>
-                    <option value={1.9}>&ge; 1.90 m (SUV / MPV)</option>
-                    <option value={2.15}>&ge; 2.15 m (High roof / Van)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="filter-grid">
-                <div>
-                  <label style={{ display: "block", color: "var(--text-muted)", marginBottom: 4 }}>
-                    Min free lots
-                  </label>
-                  <select
-                    className="select-field"
-                    value={minLots}
-                    onChange={(e) => setMinLots(Number(e.target.value))}
-                  >
-                    <option value={0}>Any</option>
-                    <option value={10}>&ge; 10 lots</option>
-                    <option value={30}>&ge; 30 lots</option>
-                    <option value={80}>&ge; 80 lots</option>
-                  </select>
-                </div>
-                <div style={{ display: "flex", flexDirection: "column", justifyContent: "flex-end" }}>
-                  <button
-                    type="button"
-                    className={`btn-secondary ${hideConstantFull ? "active-lime" : ""}`}
-                    style={{ padding: "6px 8px", fontSize: 11.5, width: "100%" }}
-                    onClick={() => setHideConstantFull((v) => !v)}
-                    title="Exclude HDB sensors stuck at 0 available lots for >=48h"
-                  >
-                    {hideConstantFull
-                      ? `Stuck sensors hidden (${constantFullCount})`
-                      : `Show stuck sensors (${constantFullCount})`}
-                  </button>
-                </div>
-              </div>
-
-              {anchor && (
-                <div>
-                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-                    <span style={{ color: "var(--text-muted)" }}>Search radius</span>
-                    <span className="num">{(radiusM / 1000).toFixed(1)} km</span>
+          <div className={`pa-accordion ${showFilters ? "open" : ""}`} aria-hidden={!showFilters}>
+            <div className="pa-accordion-inner">
+              <div className="filter-drawer" style={{ marginTop: 2 }}>
+                <div className="filter-grid">
+                  <div>
+                    <label style={{ display: "block", color: "var(--text-muted)", marginBottom: 4 }}>
+                      Car park type
+                    </label>
+                    <select
+                      className="select-field"
+                      value={carparkType}
+                      onChange={(e) => setCarparkType(e.target.value)}
+                      tabIndex={showFilters ? 0 : -1}
+                    >
+                      <option value="">All types</option>
+                      <option value="MULTI-STOREY CAR PARK">Multi-storey</option>
+                      <option value="SURFACE CAR PARK">Surface</option>
+                      <option value="BASEMENT CAR PARK">Basement</option>
+                      <option value="COVERED CAR PARK">Covered</option>
+                    </select>
                   </div>
-                  <input
-                    type="range"
-                    min={500}
-                    max={3000}
-                    step={250}
-                    value={radiusM}
-                    onChange={(e) => setRadiusM(Number(e.target.value))}
-                    style={{ width: "100%", accentColor: "#BEF264" }}
-                  />
+                  <div>
+                    <label style={{ display: "block", color: "var(--text-muted)", marginBottom: 4 }}>
+                      Min clearance
+                    </label>
+                    <select
+                      className="select-field"
+                      value={minGantryM}
+                      onChange={(e) => setMinGantryM(Number(e.target.value))}
+                      tabIndex={showFilters ? 0 : -1}
+                    >
+                      <option value={0}>Any height</option>
+                      <option value={1.9}>&ge; 1.90 m (SUV / MPV)</option>
+                      <option value={2.15}>&ge; 2.15 m (High roof / Van)</option>
+                    </select>
+                  </div>
                 </div>
-              )}
 
-              <div className="preset-row">
-                <button
-                  type="button"
-                  className={`btn-secondary ${freeOnly ? "active-lime" : ""}`}
-                  style={{ padding: "4px 8px", fontSize: 11.5 }}
-                  onClick={() => setFreeOnly((v) => !v)}
-                >
-                  Free Sun/PH
-                </button>
-                <button
-                  type="button"
-                  className={`btn-secondary ${nightOnly ? "active-lime" : ""}`}
-                  style={{ padding: "4px 8px", fontSize: 11.5 }}
-                  onClick={() => setNightOnly((v) => !v)}
-                >
-                  Night parking
-                </button>
-                <button
-                  type="button"
-                  className={`btn-secondary ${cohortOnly ? "active-violet" : ""}`}
-                  style={{ padding: "4px 8px", fontSize: 11.5 }}
-                  onClick={() => setCohortOnly((v) => !v)}
-                >
-                  Trained cohort
-                </button>
-              </div>
+                <div className="filter-grid">
+                  <div>
+                    <label style={{ display: "block", color: "var(--text-muted)", marginBottom: 4 }}>
+                      Min free lots
+                    </label>
+                    <select
+                      className="select-field"
+                      value={minLots}
+                      onChange={(e) => setMinLots(Number(e.target.value))}
+                      tabIndex={showFilters ? 0 : -1}
+                    >
+                      <option value={0}>Any</option>
+                      <option value={10}>&ge; 10 lots</option>
+                      <option value={30}>&ge; 30 lots</option>
+                      <option value={80}>&ge; 80 lots</option>
+                    </select>
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", justifyContent: "flex-end" }}>
+                    <button
+                      type="button"
+                      className={`btn-secondary ${hideConstantFull ? "active-lime" : ""}`}
+                      style={{ padding: "6px 8px", fontSize: 11.5, width: "100%" }}
+                      onClick={() => setHideConstantFull((v) => !v)}
+                      tabIndex={showFilters ? 0 : -1}
+                      title="Exclude HDB sensors stuck at 0 available lots for >=48h"
+                    >
+                      {hideConstantFull
+                        ? `Stuck hidden (${constantFullCount})`
+                        : `Show stuck (${constantFullCount})`}
+                    </button>
+                  </div>
+                </div>
 
-              <div style={{ borderTop: "1px solid var(--border)", paddingTop: 8, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <span style={{ color: "var(--text-muted)", fontSize: 11 }}>
-                  Weights: Rate {weights.availabilityRate}% · Dist {weights.distance}% · Lots {weights.availableLots}%
-                </span>
-                {activeFilterCount > 0 && (
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    style={{ padding: "2px 6px", fontSize: 11, color: "var(--accent)" }}
-                    onClick={() => {
-                      setCarparkType("");
-                      setMinLots(0);
-                      setMinGantryM(0);
-                      onShelteredOnlyChange(false);
-                      setNightOnly(false);
-                      setFreeOnly(false);
-                      setCohortOnly(false);
-                    }}
-                  >
-                    Reset
-                  </button>
+                {anchor && (
+                  <div>
+                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                      <span style={{ color: "var(--text-muted)" }}>Search radius</span>
+                      <span className="num">{(radiusM / 1000).toFixed(1)} km</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={500}
+                      max={3000}
+                      step={250}
+                      value={radiusM}
+                      onChange={(e) => setRadiusM(Number(e.target.value))}
+                      tabIndex={showFilters ? 0 : -1}
+                      style={{ width: "100%", accentColor: "#BEF264" }}
+                    />
+                  </div>
                 )}
+
+                <div className="preset-row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                  <div className="preset-row">
+                    <button
+                      type="button"
+                      className={`btn-secondary ${freeOnly ? "active-lime" : ""}`}
+                      style={{ padding: "4px 8px", fontSize: 11.5 }}
+                      onClick={() => setFreeOnly((v) => !v)}
+                      tabIndex={showFilters ? 0 : -1}
+                    >
+                      Free Sun/PH
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn-secondary ${nightOnly ? "active-lime" : ""}`}
+                      style={{ padding: "4px 8px", fontSize: 11.5 }}
+                      onClick={() => setNightOnly((v) => !v)}
+                      tabIndex={showFilters ? 0 : -1}
+                    >
+                      Night
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn-secondary ${cohortOnly ? "active-violet" : ""}`}
+                      style={{ padding: "4px 8px", fontSize: 11.5 }}
+                      onClick={() => setCohortOnly((v) => !v)}
+                      tabIndex={showFilters ? 0 : -1}
+                    >
+                      AI verified
+                    </button>
+                  </div>
+                  {activeFilterCount > 0 && (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      style={{ padding: "2px 6px", fontSize: 11.5, color: "var(--accent)" }}
+                      tabIndex={showFilters ? 0 : -1}
+                      onClick={() => {
+                        setCarparkType("");
+                        setMinLots(0);
+                        setMinGantryM(0);
+                        onShelteredOnlyChange(false);
+                        setNightOnly(false);
+                        setFreeOnly(false);
+                        setCohortOnly(false);
+                      }}
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
-          )}
+          </div>
         </div>
 
         <div ref={resultsList} className="results-list" role="listbox" aria-label="Carpark recommendations">
@@ -764,27 +710,25 @@ export const ExploreView = memo(function ExploreView({
                         <strong className="num" style={{ fontSize: 14 }}>
                           {cp.carpark_number}
                         </strong>
-                        {idx === 0 && !isStuck && <span className="pill pill-lime">Recommended</span>}
-                        {isStuck && (
+                        {idx === 0 && !isStuck ? (
+                          <span className="pill pill-lime">Top pick</span>
+                        ) : isStuck ? (
                           <span className="pill pill-mod">
                             <AlertTriangle size={10} /> Stuck sensor
                           </span>
-                        )}
-                        {!isStuck && verdict?.level === "safe" && (
+                        ) : verdict?.level === "safe" ? (
                           <span className="pill pill-high" title={verdict.detail}>
                             {verdict.label}
                           </span>
-                        )}
-                        {!isStuck && verdict?.level === "risk" && (
+                        ) : verdict?.level === "risk" ? (
                           <span className="pill pill-mod" title={verdict.detail}>
                             {verdict.label}
                           </span>
-                        )}
-                        {!isStuck && verdict?.level === "full" && (
+                        ) : verdict?.level === "full" ? (
                           <span className="pill pill-low" title={verdict.detail}>
                             {verdict.label}
                           </span>
-                        )}
+                        ) : null}
                         {fee2h && (
                           <span
                             className={`pill num ${fee2h.isFreeEntireStay ? "pill-high" : ""}`}
@@ -795,16 +739,6 @@ export const ExploreView = memo(function ExploreView({
                               : vehicle === "Y"
                               ? `~${fee2h.formatted}/sess`
                               : `~${fee2h.formatted}/2h`}
-                          </span>
-                        )}
-                        {vehicle !== "C" && (
-                          <span className="pill pill-lime">
-                            {vehicle === "Y" ? "Motorcycle (Y)" : "Heavy (H)"}
-                          </span>
-                        )}
-                        {!isStuck && cp.forecast?.in_trained_cohort && (
-                          <span className="pill pill-forecast">
-                            <Sparkles size={10} /> Cohort
                           </span>
                         )}
                       </div>
@@ -844,13 +778,7 @@ export const ExploreView = memo(function ExploreView({
                   {/* Now vs In Nh pair */}
                   <div className="park-card-metrics num">
                     <div className="mini-metric">
-                      <div className="mini-metric-label">
-                        {vehicle === "Y"
-                          ? "Bike lots now"
-                          : vehicle === "H"
-                            ? "Heavy lots now"
-                            : "Available now"}
-                      </div>
+                      <div className="mini-metric-label">Now</div>
                       <div className="mini-metric-val" style={{ color: tierColor(curTier) }}>
                         {cp.lots_available ?? "—"}
                         <span style={{ fontSize: 11, fontWeight: 400, color: "var(--text-muted)" }}>
@@ -868,7 +796,7 @@ export const ExploreView = memo(function ExploreView({
                       }}
                     >
                       <div className="mini-metric-label" style={{ color: "var(--forecast)" }}>
-                        In {horizon}h (est.)
+                        +{horizon}h est.
                       </div>
                       {predLots !== null ? (
                         <>
@@ -900,16 +828,16 @@ export const ExploreView = memo(function ExploreView({
                           </div>
                           {band && (
                             <div style={{ fontSize: 10, color: "var(--text-muted)" }}>
-                              80% range: {band.available_lots_low}–{band.available_lots_high}
+                              {band.available_lots_low}–{band.available_lots_high} range
                             </div>
                           )}
                         </>
                       ) : cp.forecast?.eligibility === "static_season_counter" ? (
                         <div
                           style={{ fontSize: 11, color: "var(--text-subtle)", marginTop: 4 }}
-                          title="This HDB lot reports a fixed season-parking allocation rather than a live gantry counter."
+                          title="Season parking allocation without a live gantry counter."
                         >
-                          Static / season lot
+                          Season lot
                         </div>
                       ) : (
                         <div style={{ fontSize: 12, color: "var(--text-subtle)", marginTop: 3 }}>

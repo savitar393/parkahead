@@ -12,7 +12,7 @@ import {
   EyeOff,
   ShieldCheck,
   AlertCircle,
-  Lock,
+  ArrowLeft,
 } from "lucide-react";
 import {
   API_BASE,
@@ -20,6 +20,7 @@ import {
   getSessionRemainingSeconds,
   type AuthSession,
 } from "../api";
+import { BrandLogo } from "./BrandLogo";
 
 interface Props {
   session: AuthSession | null;
@@ -36,7 +37,7 @@ function formatCountdown(totalSeconds: number): string {
   const hrs = Math.floor(s / 3600);
   const mins = Math.floor((s % 3600) / 60);
   const secs = s % 60;
-  return `${String(hrs).padStart(2, "0")}j ${String(mins).padStart(2, "0")}m ${String(secs).padStart(2, "0")}d`;
+  return `${String(hrs).padStart(2, "0")}h ${String(mins).padStart(2, "0")}m ${String(secs).padStart(2, "0")}s`;
 }
 
 export function BulkAccessView({
@@ -54,6 +55,7 @@ export function BulkAccessView({
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [organization, setOrganization] = useState("");
   const [purpose, setPurpose] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -66,10 +68,6 @@ export function BulkAccessView({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [exporting, setExporting] = useState<"json" | "csv" | null>(null);
   const [exportMsg, setExportMsg] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (expiredNotice) setAuthTab("login");
-  }, [expiredNotice]);
 
   useEffect(() => {
     setAuthTab(expiredNotice ? "login" : initialTab);
@@ -98,7 +96,7 @@ export function BulkAccessView({
       setPassword("");
       onAuthenticated(nextSession);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Gagal memproses autentikasi.");
+      setFormError(err instanceof Error ? err.message : "Authentication failed. Please try again.");
     } finally {
       setSubmitting(false);
     }
@@ -119,10 +117,10 @@ export function BulkAccessView({
     setExportMsg(null);
     try {
       const res = await api.downloadBulkExport(fmt);
-      const countText = res.count > 0 ? ` (${res.count} parkiran)` : "";
-      setExportMsg(`Berhasil mengunduh ${res.filename}${countText}.`);
+      const countText = res.count > 0 ? ` (${res.count.toLocaleString()} lots)` : "";
+      setExportMsg(`Downloaded ${res.filename}${countText}.`);
     } catch (err) {
-      setExportMsg(err instanceof Error ? err.message : "Gagal mengunduh bulk data.");
+      setExportMsg(err instanceof Error ? err.message : "Could not export dataset.");
     } finally {
       setExporting(null);
     }
@@ -137,89 +135,46 @@ export function BulkAccessView({
     const pySnippet = `import requests\n\nheaders = {"Authorization": "Bearer ${session.token}"}\nr = requests.get("${API_BASE}/carparks?limit=2500", headers=headers)\nprint(r.status_code, len(r.json().get("items", [])))`;
 
     return (
-      <div style={{ flex: 1, minHeight: 0, overflowY: "auto", width: "100%" }}>
-        <section style={{ maxWidth: 920, margin: "0 auto", padding: "24px 18px 88px" }}>
-          <div
-            style={{
-              background: "var(--bg-surface, #111827)",
-              border: "1px solid var(--border, #263142)",
-              borderRadius: 16,
-              padding: 22,
-              marginBottom: 18,
-            }}
-          >
+      <div className="pa-page">
+        <div className="pa-container" style={{ maxWidth: 880 }}>
+          <section className="pa-card">
             <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 14, alignItems: "center" }}>
               <div>
-                <div style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: "#4ade80", marginBottom: 6 }}>
-                  <ShieldCheck size={15} /> SESI AKSES PENUH 12 JAM AKTIF
+                <div className="pill pill-high" style={{ marginBottom: 8 }}>
+                  <ShieldCheck size={13} /> 12-hour session active
                 </div>
-                <h2 style={{ margin: 0, fontSize: 22 }}>{session.user.name}</h2>
-                <p style={{ margin: "4px 0 0", fontSize: 13, opacity: 0.78 }}>
+                <h1 style={{ fontSize: 21, fontWeight: 800 }}>{session.user.name}</h1>
+                <p style={{ margin: "3px 0 0", fontSize: 13, color: "var(--text-muted)" }}>
                   {session.user.email}
                   {session.user.organization ? ` · ${session.user.organization}` : ""}
                 </p>
               </div>
               <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-                <div
-                  style={{
-                    background: "rgba(56, 189, 248, 0.12)",
-                    border: "1px solid rgba(56, 189, 248, 0.35)",
-                    borderRadius: 12,
-                    padding: "10px 14px",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                  }}
-                >
-                  <Clock size={16} color="#38bdf8" />
+                <div className="mini-metric num" style={{ display: "flex", alignItems: "center", gap: 9, padding: "9px 13px" }}>
+                  <Clock size={15} color="#38BDF8" />
                   <div>
-                    <div style={{ fontSize: 11, opacity: 0.75 }}>Sisa Waktu Sesi</div>
-                    <div style={{ fontSize: 16, fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
-                      {formatCountdown(remainingSec)}
-                    </div>
+                    <div className="mini-metric-label">Time left</div>
+                    <div style={{ fontSize: 15, fontWeight: 700 }}>{formatCountdown(remainingSec)}</div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={onLogout}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 6,
-                    padding: "10px 14px",
-                    borderRadius: 10,
-                    border: "1px solid rgba(248,113,113,0.45)",
-                    background: "rgba(248,113,113,0.1)",
-                    color: "#fca5a5",
-                    cursor: "pointer",
-                    fontWeight: 600,
-                  }}
-                >
-                  <LogOut size={15} /> Keluar
+                <button type="button" className="btn-danger-soft" onClick={onLogout}>
+                  <LogOut size={15} /> Sign out
                 </button>
               </div>
             </div>
-
-            <p style={{ margin: "14px 0 0", fontSize: 12.5, opacity: 0.75 }}>
-              Berlaku hingga <strong>{new Date(session.expires_at_utc).toLocaleString()}</strong>. Jika sesi 12 jam berakhir, cukup <strong>login ulang</strong> dengan email &amp; password Anda tanpa perlu daftar ulang.
+            <p style={{ margin: "12px 0 0", fontSize: 12.5, color: "var(--text-muted)" }}>
+              Valid until <strong>{new Date(session.expires_at_utc).toLocaleString()}</strong>. Sign in again anytime to renew.
             </p>
-          </div>
+          </section>
 
-          {/* Bulk Export Card */}
-          <div
-            style={{
-              background: "var(--bg-surface, #111827)",
-              border: "1px solid var(--border, #263142)",
-              borderRadius: 16,
-              padding: 22,
-              marginBottom: 18,
-            }}
-          >
-            <h3 style={{ margin: "0 0 6px", fontSize: 17, display: "flex", alignItems: "center", gap: 8 }}>
-              <Download size={18} /> Unduh Dataset Lengkap (Bulk Data)
-            </h3>
-            <p style={{ margin: "0 0 14px", fontSize: 13, opacity: 0.78 }}>
-              Ekspor seluruh ~2.000 lokasi parkir HDB Singapura lengkap dengan ketersediaan live, klasifikasi status, metadata fasilitas, dan prediksi AI <code>+1h/+2h/+3h</code>.
+          <section className="pa-card">
+            <div className="pa-card-title" style={{ marginBottom: 8 }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                <Download size={16} color="#BEF264" /> Full-Island Dataset Export
+              </span>
+            </div>
+            <p style={{ margin: "0 0 14px", fontSize: 13, color: "var(--text-muted)" }}>
+              Download live availability, facility specs, and +1h/+2h/+3h forecasts across Singapore HDB car parks.
             </p>
             <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
               <button
@@ -227,364 +182,239 @@ export function BulkAccessView({
                 className="btn-primary"
                 disabled={exporting !== null}
                 onClick={() => handleExport("json")}
-                style={{ display: "inline-flex", alignItems: "center", gap: 7, padding: "10px 16px" }}
               >
-                <Download size={15} /> {exporting === "json" ? "Menyiapkan JSON..." : "Download Bulk JSON"}
+                <Download size={15} /> {exporting === "json" ? "Preparing JSON..." : "Export JSON"}
               </button>
               <button
                 type="button"
+                className="btn-secondary"
                 disabled={exporting !== null}
                 onClick={() => handleExport("csv")}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 7,
-                  padding: "10px 16px",
-                  borderRadius: 10,
-                  border: "1px solid var(--border, #334155)",
-                  background: "rgba(255,255,255,0.04)",
-                  color: "inherit",
-                  cursor: "pointer",
-                  fontWeight: 600,
-                }}
               >
-                <Download size={15} /> {exporting === "csv" ? "Menyiapkan CSV..." : "Download Bulk CSV"}
+                <Download size={15} /> {exporting === "csv" ? "Preparing CSV..." : "Export CSV"}
               </button>
             </div>
             {exportMsg && (
-              <div style={{ marginTop: 10, fontSize: 12.5, color: "#86efac" }}>{exportMsg}</div>
+              <div style={{ marginTop: 10, fontSize: 12.5, color: "var(--avail-high)" }}>{exportMsg}</div>
             )}
-          </div>
+          </section>
 
-          {/* API Token & Code Snippets */}
-          <div
-            style={{
-              background: "var(--bg-surface, #111827)",
-              border: "1px solid var(--border, #263142)",
-              borderRadius: 16,
-              padding: 22,
-            }}
-          >
-            <h3 style={{ margin: "0 0 8px", fontSize: 17, display: "flex", alignItems: "center", gap: 8 }}>
-              <KeyRound size={18} /> Azure Functions API Token
-            </h3>
-            <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 16 }}>
-              <code
-                style={{
-                  flex: 1,
-                  padding: "10px 12px",
-                  borderRadius: 10,
-                  background: "rgba(0,0,0,0.35)",
-                  border: "1px solid var(--border, #263142)",
-                  fontSize: 12,
-                  overflowX: "auto",
-                  whiteSpace: "nowrap",
-                }}
-              >
+          <section className="pa-card">
+            <div className="pa-card-title" style={{ marginBottom: 10 }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                <KeyRound size={16} color="#A78BFA" /> API Access Token
+              </span>
+            </div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 14 }}>
+              <code className="auth-code-block" style={{ flex: 1, whiteSpace: "nowrap" }}>
                 {showToken ? session.token : masked}
               </code>
               <button
                 type="button"
+                className="btn-secondary"
+                style={{ padding: "9px 11px" }}
                 onClick={() => setShowToken((v) => !v)}
-                title={showToken ? "Sembunyikan token" : "Tampilkan token"}
-                style={{
-                  padding: "9px 11px",
-                  borderRadius: 10,
-                  border: "1px solid var(--border, #334155)",
-                  background: "transparent",
-                  color: "inherit",
-                  cursor: "pointer",
-                }}
+                aria-label={showToken ? "Hide token" : "Reveal token"}
               >
                 {showToken ? <EyeOff size={15} /> : <Eye size={15} />}
               </button>
               <button
                 type="button"
+                className="btn-secondary"
                 onClick={() => copyText("token", session.token)}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 5,
-                  padding: "9px 12px",
-                  borderRadius: 10,
-                  border: "1px solid var(--border, #334155)",
-                  background: "rgba(255,255,255,0.05)",
-                  color: "inherit",
-                  cursor: "pointer",
-                  fontSize: 12.5,
-                  fontWeight: 600,
-                }}
               >
-                {copiedKey === "token" ? <Check size={14} color="#4ade80" /> : <Copy size={14} />}
-                {copiedKey === "token" ? "Tersalin" : "Salin"}
+                {copiedKey === "token" ? <Check size={14} color="#4ADE80" /> : <Copy size={14} />}
+                {copiedKey === "token" ? "Copied" : "Copy"}
               </button>
             </div>
 
             <div style={{ display: "grid", gap: 12 }}>
               <div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 4, opacity: 0.8 }}>
-                  <span>Contoh cURL (Bulk Export)</span>
-                  <button
-                    type="button"
-                    onClick={() => copyText("curl", curlSnippet)}
-                    style={{ background: "none", border: "none", color: "#38bdf8", cursor: "pointer", fontSize: 12 }}
-                  >
-                    {copiedKey === "curl" ? "Tersalin!" : "Salin cURL"}
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 5, color: "var(--text-muted)" }}>
+                  <span>cURL</span>
+                  <button type="button" className="btn-ghost" style={{ padding: "2px 8px", color: "var(--historical)" }} onClick={() => copyText("curl", curlSnippet)}>
+                    {copiedKey === "curl" ? "Copied" : "Copy"}
                   </button>
                 </div>
-                <pre style={{ margin: 0, padding: 12, borderRadius: 10, background: "rgba(0,0,0,0.35)", fontSize: 11.5, overflowX: "auto" }}>
-                  {curlSnippet}
-                </pre>
+                <pre className="auth-code-block">{curlSnippet}</pre>
               </div>
               <div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 4, opacity: 0.8 }}>
-                  <span>Contoh Python (Consume Azure Functions API)</span>
-                  <button
-                    type="button"
-                    onClick={() => copyText("py", pySnippet)}
-                    style={{ background: "none", border: "none", color: "#38bdf8", cursor: "pointer", fontSize: 12 }}
-                  >
-                    {copiedKey === "py" ? "Tersalin!" : "Salin Python"}
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 5, color: "var(--text-muted)" }}>
+                  <span>Python</span>
+                  <button type="button" className="btn-ghost" style={{ padding: "2px 8px", color: "var(--historical)" }} onClick={() => copyText("py", pySnippet)}>
+                    {copiedKey === "py" ? "Copied" : "Copy"}
                   </button>
                 </div>
-                <pre style={{ margin: 0, padding: 12, borderRadius: 10, background: "rgba(0,0,0,0.35)", fontSize: 11.5, overflowX: "auto" }}>
-                  {pySnippet}
-                </pre>
+                <pre className="auth-code-block">{pySnippet}</pre>
               </div>
             </div>
-          </div>
-        </section>
+          </section>
+        </div>
       </div>
     );
   }
 
   return (
-    <div style={{ flex: 1, minHeight: 0, overflowY: "auto", width: "100%" }}>
-      <section style={{ maxWidth: 540, margin: "0 auto", padding: "28px 18px 92px" }}>
-        <div
-          style={{
-            background: "var(--bg-surface, #111827)",
-            border: "1px solid var(--border, #263142)",
-            borderRadius: 18,
-            padding: 24,
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
-            <div
-              style={{
-                width: 38,
-                height: 38,
-                borderRadius: 11,
-                background: "rgba(56,189,248,0.14)",
-                display: "grid",
-                placeItems: "center",
-                color: "#38bdf8",
-              }}
-            >
-              <Lock size={19} />
+    <div className="pa-page">
+      <section className="auth-shell">
+        <div className="auth-card">
+          <div className="auth-header">
+            <div className="auth-icon-badge">
+              <BrandLogo size={24} />
             </div>
             <div>
-              <h2 style={{ margin: 0, fontSize: 20 }}>
+              <h1 style={{ fontSize: 20, fontWeight: 800, lineHeight: 1.25 }}>
                 {lockedFeatureLabel
-                  ? `Buka Fitur ${lockedFeatureLabel}`
-                  : "Masuk atau Daftar ParkAhead"}
-              </h2>
-              <p style={{ margin: "2px 0 0", fontSize: 12.5, opacity: 0.75 }}>
-                Daftar sekali, lalu gunakan sesi maksimal <strong>12 jam</strong>. Setelah habis, cukup login ulang.
+                  ? `Sign in for ${lockedFeatureLabel}`
+                  : authTab === "login"
+                    ? "Welcome back"
+                    : "Create your ParkAhead account"}
+              </h1>
+              <p style={{ margin: "4px 0 0", fontSize: 12.5, color: "var(--text-muted)" }}>
+                Unlock 1–3h AI parking forecasts, fee estimates, and full-island search.
               </p>
             </div>
           </div>
 
           {expiredNotice && (
-            <div
-              style={{
-                margin: "12px 0",
-                padding: "10px 12px",
-                borderRadius: 10,
-                background: "rgba(251, 191, 36, 0.12)",
-                border: "1px solid rgba(251, 191, 36, 0.4)",
-                color: "#fde68a",
-                fontSize: 12.5,
-                display: "flex",
-                gap: 8,
-                alignItems: "flex-start",
-              }}
-            >
-              <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
-              <span>
-                Sesi 12 jam Anda telah berakhir. Silakan <strong>login ulang</strong> dengan email &amp; password terdaftar tanpa perlu daftar ulang.
-              </span>
+            <div className="auth-notice auth-notice-warn" role="status">
+              <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+              <span>Your 12-hour session expired. Sign in again with your registered email.</span>
             </div>
           )}
 
-          {/* Mode Switcher */}
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "1fr 1fr",
-              gap: 6,
-              padding: 4,
-              borderRadius: 12,
-              background: "rgba(0,0,0,0.28)",
-              margin: "16px 0 18px",
-            }}
-          >
+          <div className="auth-switcher" role="tablist" aria-label="Authentication mode">
             <button
               type="button"
+              role="tab"
+              aria-selected={authTab === "login"}
+              className={`auth-tab ${authTab === "login" ? "active" : ""}`}
               onClick={() => {
                 setAuthTab("login");
                 setFormError(null);
               }}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 6,
-                padding: "9px 12px",
-                borderRadius: 9,
-                border: "none",
-                cursor: "pointer",
-                fontWeight: 600,
-                fontSize: 13,
-                background: authTab === "login" ? "rgba(56,189,248,0.2)" : "transparent",
-                color: authTab === "login" ? "#e0f2fe" : "inherit",
-              }}
             >
-              <LogIn size={15} /> Masuk (Login)
+              <LogIn size={14} /> Sign in
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={authTab === "register"}
+              className={`auth-tab ${authTab === "register" ? "active" : ""}`}
               onClick={() => {
                 setAuthTab("register");
                 setFormError(null);
               }}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 6,
-                padding: "9px 12px",
-                borderRadius: 9,
-                border: "none",
-                cursor: "pointer",
-                fontWeight: 600,
-                fontSize: 13,
-                background: authTab === "register" ? "rgba(56,189,248,0.2)" : "transparent",
-                color: authTab === "register" ? "#e0f2fe" : "inherit",
-              }}
             >
-              <UserPlus size={15} /> Daftar Akun
+              <UserPlus size={14} /> Create account
             </button>
           </div>
 
-          <form onSubmit={handleSubmit} style={{ display: "grid", gap: 12 }}>
+          <form key={authTab} onSubmit={handleSubmit} className="auth-form pa-subview-enter" style={{ gap: 13 }}>
             {authTab === "register" && (
-              <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
-                <span>Nama Lengkap *</span>
+              <label className="auth-field" htmlFor="auth-name">
+                <span>Full name</span>
                 <input
+                  id="auth-name"
+                  name="name"
                   type="text"
+                  className="auth-input"
                   required
                   minLength={2}
+                  autoComplete="name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Contoh: Olivia Rodrigo"
-                  style={{
-                    padding: "10px 12px",
-                    borderRadius: 10,
-                    border: "1px solid var(--border, #334155)",
-                    background: "rgba(0,0,0,0.25)",
-                    color: "inherit",
-                  }}
+                  placeholder="Alex Tan"
                 />
               </label>
             )}
 
-            <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
-              <span>Email *</span>
+            <label className="auth-field" htmlFor="auth-email">
+              <span>Email</span>
               <input
+                id="auth-email"
+                name="email"
                 type="email"
+                className="auth-input"
                 required
+                autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="nama@email.com"
-                style={{
-                  padding: "10px 12px",
-                  borderRadius: 10,
-                  border: "1px solid var(--border, #334155)",
-                  background: "rgba(0,0,0,0.25)",
-                  color: "inherit",
-                }}
+                placeholder="you@example.com"
               />
             </label>
 
-            <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
-              <span>Password * {authTab === "register" ? "(min. 6 karakter)" : ""}</span>
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                style={{
-                  padding: "10px 12px",
-                  borderRadius: 10,
-                  border: "1px solid var(--border, #334155)",
-                  background: "rgba(0,0,0,0.25)",
-                  color: "inherit",
-                }}
-              />
+            <label className="auth-field" htmlFor="auth-password">
+              <span>Password {authTab === "register" ? "(min. 6 characters)" : ""}</span>
+              <div style={{ position: "relative" }}>
+                <input
+                  id="auth-password"
+                  name="password"
+                  type={showPassword ? "text" : "password"}
+                  className="auth-input"
+                  style={{ paddingRight: 40 }}
+                  required
+                  minLength={6}
+                  autoComplete={authTab === "register" ? "new-password" : "current-password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  style={{
+                    position: "absolute",
+                    right: 6,
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                    border: "none",
+                    background: "transparent",
+                    color: "var(--text-muted)",
+                    padding: 6,
+                    display: "grid",
+                    placeItems: "center",
+                  }}
+                >
+                  {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
             </label>
 
             {authTab === "register" && (
-              <>
-                <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
-                  <span>Instansi / Organisasi (opsional)</span>
+              <div className="auth-row-2">
+                <label className="auth-field" htmlFor="auth-org">
+                  <span>Organization (optional)</span>
                   <input
+                    id="auth-org"
+                    name="organization"
                     type="text"
+                    className="auth-input"
                     value={organization}
                     onChange={(e) => setOrganization(e.target.value)}
-                    placeholder="Contoh: Universitas Sebelas Maret"
-                    style={{
-                      padding: "10px 12px",
-                      borderRadius: 10,
-                      border: "1px solid var(--border, #334155)",
-                      background: "rgba(0,0,0,0.25)",
-                      color: "inherit",
-                    }}
+                    placeholder="University / Team"
                   />
                 </label>
-                <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
-                  <span>Keperluan Akses Data (opsional)</span>
+                <label className="auth-field" htmlFor="auth-purpose">
+                  <span>Use case (optional)</span>
                   <input
+                    id="auth-purpose"
+                    name="purpose"
                     type="text"
+                    className="auth-input"
                     value={purpose}
                     onChange={(e) => setPurpose(e.target.value)}
-                    placeholder="Contoh: Riset prediksi parkir / integrasi API"
-                    style={{
-                      padding: "10px 12px",
-                      borderRadius: 10,
-                      border: "1px solid var(--border, #334155)",
-                      background: "rgba(0,0,0,0.25)",
-                      color: "inherit",
-                    }}
+                    placeholder="Commute / Research"
                   />
                 </label>
-              </>
+              </div>
             )}
 
             {formError && (
-              <div
-                style={{
-                  padding: "9px 12px",
-                  borderRadius: 9,
-                  background: "rgba(248,113,113,0.12)",
-                  border: "1px solid rgba(248,113,113,0.4)",
-                  color: "#fca5a5",
-                  fontSize: 12.5,
-                }}
-              >
-                {formError}
+              <div className="auth-notice auth-notice-error" role="alert">
+                <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                <span>{formError}</span>
               </div>
             )}
 
@@ -592,45 +422,30 @@ export function BulkAccessView({
               type="submit"
               className="btn-primary"
               disabled={submitting}
-              style={{
-                marginTop: 4,
-                padding: "11px 16px",
-                fontWeight: 700,
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 8,
-              }}
+              style={{ width: "100%", height: 42, marginTop: 4 }}
             >
-              {authTab === "register" ? <UserPlus size={16} /> : <LogIn size={16} />}
+              {authTab === "register" ? <UserPlus size={15} /> : <LogIn size={15} />}
               {submitting
-                ? "Memproses..."
+                ? "Please wait..."
                 : authTab === "register"
-                  ? "Daftar"
-                  : "Masuk"}
+                  ? "Create account"
+                  : "Sign in"}
             </button>
           </form>
 
-          {onBackToMap && (
-            <button
-              type="button"
-              onClick={onBackToMap}
-              style={{
-                width: "100%",
-                marginTop: 12,
-                padding: "9px 12px",
-                borderRadius: 10,
-                border: "1px solid var(--border, #334155)",
-                background: "transparent",
-                color: "inherit",
-                opacity: 0.8,
-                cursor: "pointer",
-                fontSize: 12.5,
-              }}
-            >
-              ← Kembali ke Peta Parkir &amp; Klasifikasi Publik
-            </button>
-          )}
+          <div className="auth-footer">
+            <span>12-hour session · Free access</span>
+            {onBackToMap && (
+              <button
+                type="button"
+                className="btn-ghost"
+                style={{ padding: "4px 8px", fontSize: 12 }}
+                onClick={onBackToMap}
+              >
+                <ArrowLeft size={13} /> Back to live map
+              </button>
+            )}
+          </div>
         </div>
       </section>
     </div>

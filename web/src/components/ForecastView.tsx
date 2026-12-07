@@ -100,11 +100,11 @@ export function ForecastView({
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <Sparkles size={18} color="#A78BFA" />
                 <h1 style={{ fontSize: 22, fontWeight: 800 }}>
-                  Multi-Horizon Parking Forecast (+{horizon}h)
+                  Parking Forecast (+{horizon}h)
                 </h1>
               </div>
               <p style={{ color: "var(--text-muted)", fontSize: 13.5, margin: "6px 0 0" }}>
-                Track where free lots are expected to open up or fill quickly over the next 1 to 3 hours, with calibrated 80% confidence ranges.
+                See where spaces are opening up or filling fast over the next 1 to 3 hours.
               </p>
             </div>
 
@@ -132,9 +132,9 @@ export function ForecastView({
             </div>
           </div>
 
-          <div className="three-col" style={{ marginTop: 16 }}>
+          <div className="three-col pa-stagger" style={{ marginTop: 16 }}>
             <div className="mini-metric" style={{ padding: "12px 14px" }}>
-              <div className="mini-metric-label">Improving availability (&ge; +3 lots in +{horizon}h)</div>
+              <div className="mini-metric-label">Opening up (+3+ lots)</div>
               <div className="num" style={{ fontSize: 24, fontWeight: 800, color: "var(--avail-high)", marginTop: 3 }}>
                 {stats.improving.toLocaleString()}
               </div>
@@ -144,28 +144,28 @@ export function ForecastView({
             </div>
 
             <div className="mini-metric" style={{ padding: "12px 14px" }}>
-              <div className="mini-metric-label">Decreasing availability (&le; -3 lots in +{horizon}h)</div>
+              <div className="mini-metric-label">Filling up (-3+ lots)</div>
               <div className="num" style={{ fontSize: 24, fontWeight: 800, color: "var(--avail-low)", marginTop: 3 }}>
                 {stats.decreasing.toLocaleString()}
               </div>
               <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-                Expected to become busier in {horizon}h
+                Getting busier in +{horizon}h
               </div>
             </div>
 
             <div className="mini-metric" style={{ padding: "12px 14px", borderColor: "rgba(167,139,250,0.35)" }}>
               <div className="mini-metric-label" style={{ color: "var(--forecast)" }}>
-                Model Coverage ({forecastMeta?.model_type ?? "LightGBM"} v2)
+                Active forecast coverage
               </div>
               <div className="num" style={{ fontSize: 24, fontWeight: 800, color: "var(--text)", marginTop: 3 }}>
                 {stats.totalScored.toLocaleString()}
                 <span style={{ fontSize: 12, fontWeight: 400, color: "var(--text-muted)" }}>
                   {" "}
-                  scored
+                  lots
                 </span>
               </div>
               <div style={{ fontSize: 11.5, color: "var(--text-muted)" }} className="num">
-                {stats.cohortCount.toLocaleString()} trained cohort · {stats.actualOnly} actual-only
+                {stats.cohortCount.toLocaleString()} verified · {stats.actualOnly} live-only
               </div>
             </div>
           </div>
@@ -187,7 +187,7 @@ export function ForecastView({
               className={`btn-secondary ${cohortOnly ? "active-violet" : ""}`}
               onClick={() => setCohortOnly((v) => !v)}
             >
-              <Sparkles size={13} /> Trained Cohort only ({stats.cohortCount.toLocaleString()})
+              <Sparkles size={13} /> Verified only ({stats.cohortCount.toLocaleString()})
             </button>
           </div>
         </section>
@@ -220,14 +220,7 @@ export function ForecastView({
                   return (
                     <tr key={cp.carpark_number} style={{ cursor: "pointer" }} onClick={() => onOpenCarpark(cp.carpark_number)}>
                       <td>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                          <strong className="num">{cp.carpark_number}</strong>
-                          {cp.forecast?.in_trained_cohort && (
-                            <span className="pill pill-forecast" style={{ padding: "1px 6px", fontSize: 10 }}>
-                              Cohort
-                            </span>
-                          )}
-                        </div>
+                        <strong className="num">{cp.carpark_number}</strong>
                         <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
                           {cp.address ?? "—"}
                         </div>
@@ -279,14 +272,7 @@ export function ForecastView({
                   return (
                     <tr key={cp.carpark_number} style={{ cursor: "pointer" }} onClick={() => onOpenCarpark(cp.carpark_number)}>
                       <td>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                          <strong className="num">{cp.carpark_number}</strong>
-                          {cp.forecast?.in_trained_cohort && (
-                            <span className="pill pill-forecast" style={{ padding: "1px 6px", fontSize: 10 }}>
-                              Cohort
-                            </span>
-                          )}
-                        </div>
+                        <strong className="num">{cp.carpark_number}</strong>
                         <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
                           {cp.address ?? "—"}
                         </div>
@@ -313,26 +299,21 @@ export function ForecastView({
           </section>
         </div>
 
-        {/* Coverage & Honesty Notice */}
+        {/* Coverage Footnote */}
         <div
-          className="pa-card"
           style={{
             display: "flex",
-            alignItems: "flex-start",
-            gap: 10,
-            fontSize: 12.5,
-            color: "var(--text-muted)",
+            alignItems: "center",
+            gap: 8,
+            fontSize: 12,
+            color: "var(--text-subtle)",
+            padding: "2px 4px",
           }}
         >
-          <Info size={16} color="#A78BFA" style={{ flexShrink: 0, marginTop: 2 }} />
-          <div>
-            <strong>About v2 multi-horizon coverage:</strong> The active LightGBM v2 suite trains
-            across Singapore&apos;s full-island dynamic cohort (excluding static stuck sensors) using
-            27 cross-domain features — exact temporal lags, HDB facility metadata, MOM public holidays,
-            and live NEA rainfall — with separate point and P10–P90 quantile models for{" "}
-            <code>+1h</code>, <code>+2h</code>, and <code>+3h</code>. Carparks with missing 168h
-            history display <em>Unavailable</em> rather than guessing zero.
-          </div>
+          <Info size={14} color="#A78BFA" style={{ flexShrink: 0 }} />
+          <span>
+            Updated hourly with 80% confidence ranges across +1h, +2h, and +3h. Car parks without full weekly history display as unavailable.
+          </span>
         </div>
       </div>
     </div>

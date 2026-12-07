@@ -7,7 +7,6 @@ import {
   Bookmark,
   Scale,
   ExternalLink,
-  Sparkles,
   TrendingUp,
   TrendingDown,
   LocateFixed,
@@ -48,6 +47,7 @@ import {
   forecastAvailableLots,
   forecastConfidenceBand,
   formatDistance,
+  formatFacilityLabel,
   formatSgtHour,
   formatSgtShort,
   googleMapsDirectionsUrl,
@@ -265,7 +265,7 @@ export function CarparkDetail({
             </h2>
             {vehicle !== "C" && (
               <span className="pill pill-lime">
-                {vehicle === "Y" ? "Motorcycle (Y)" : "Heavy (H)"}
+                {vehicle === "Y" ? "Motorcycle" : "Heavy"}
               </span>
             )}
             <span
@@ -275,11 +275,6 @@ export function CarparkDetail({
             >
               {tierLabel(curTier)}
             </span>
-            {activeCp.forecast?.in_trained_cohort && (
-              <span className="pill pill-forecast">
-                <Sparkles size={10} /> Trained Cohort
-              </span>
-            )}
           </div>
           <div style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: 3 }}>
             {activeCp.address ?? "Address unavailable"}
@@ -380,36 +375,39 @@ export function CarparkDetail({
         )
       )}
 
-      {tagMenuOpen && !isSaved && (
-        <div
-          style={{
-            background: "var(--bg)",
-            border: "1px solid var(--border-strong)",
-            borderRadius: "var(--radius-md)",
-            padding: 10,
-            display: "flex",
-            flexDirection: "column",
-            gap: 8,
-          }}
-        >
-          <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Save with label:</div>
-          <div className="preset-row">
-            {SAVED_TAGS.map((tag) => (
-              <button
-                key={tag}
-                type="button"
-                className="area-chip"
-                onClick={() => {
-                  onSaveWithTag(tag);
-                  setTagMenuOpen(false);
-                }}
-              >
-                {tag}
-              </button>
-            ))}
+      <div className={`pa-accordion ${tagMenuOpen && !isSaved ? "open" : ""}`} aria-hidden={!(tagMenuOpen && !isSaved)}>
+        <div className="pa-accordion-inner">
+          <div
+            style={{
+              background: "var(--bg)",
+              border: "1px solid var(--border-strong)",
+              borderRadius: "var(--radius-md)",
+              padding: 10,
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+            }}
+          >
+            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Save with label</div>
+            <div className="preset-row">
+              {SAVED_TAGS.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  className="area-chip"
+                  tabIndex={tagMenuOpen && !isSaved ? 0 : -1}
+                  onClick={() => {
+                    onSaveWithTag(tag);
+                    setTagMenuOpen(false);
+                  }}
+                >
+                  {tag}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
-      )}
+      </div>
 
       {/* Confidence Verdict + 1-Tap Smart Backup */}
       {!isStuck && (
@@ -452,11 +450,11 @@ export function CarparkDetail({
       <div className="detail-section">
         <div className="detail-section-title">
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <Coins size={13} color="#BEF264" /> HDB Fee Estimator
+            <Coins size={13} color="#BEF264" /> Estimated fee
             {vehicle === "Y" ? " · Motorcycle" : vehicle === "H" ? " · Heavy" : ""}
           </span>
           {feeDisplay.isFreeEntireStay && (
-            <span className="pill pill-high">FREE NOW (Sun/PH)</span>
+            <span className="pill pill-high">FREE (Sun/PH)</span>
           )}
         </div>
         <div className="fee-duration-row" role="group" aria-label="Parking stay duration">
@@ -507,7 +505,7 @@ export function CarparkDetail({
       {/* Multi-Horizon Forecast (+1h / +2h / +3h) with P10-P90 Confidence Bands */}
       <div className="detail-section">
         <div className="detail-section-title">
-          <span>Current vs. Multi-Horizon Forecast</span>
+          <span>Availability outlook</span>
           {forecastMeta?.is_expired && (
             <span className="pill pill-mod">
               <AlertTriangle size={11} /> Expired
@@ -632,28 +630,29 @@ export function CarparkDetail({
             fontSize: 11,
             color: "var(--text-muted)",
             display: "flex",
-            flexDirection: "column",
-            gap: 2,
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 4,
           }}
           className="num"
         >
           <span>
             <Clock size={11} style={{ verticalAlign: "-1px", marginRight: 4 }} />
-            Updated: {formatSgtShort(sourceTimeUtc)} · Target:{" "}
+            Updated {formatSgtShort(sourceTimeUtc)} · Target{" "}
             {formatSgtHour(activeHf?.target_slot_sgt || forecastMeta?.target_slot_sgt)}
           </span>
-          <span style={{ color: "var(--text-subtle)" }}>
-            LightGBM v2 estimates (incl. HDB facilities, SG holidays &amp; NEA rain{weather?.is_raining ? " — active rain" : ""}).
-          </span>
+          {weather?.is_raining === 1 && (
+            <span style={{ color: "var(--historical)" }}>Rain factored</span>
+          )}
         </div>
       </div>
 
-      {/* TreeSHAP Explainability Section ("Why This Forecast?") */}
+      {/* TreeSHAP Explainability Section ("Why This Outlook") */}
       {explanation && explanation.top_factors.length > 0 && (
         <div className="detail-section">
           <div className="detail-section-title">
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <Lightbulb size={13} color="#BEF264" /> Why This Forecast? (+1h TreeSHAP)
+              <Lightbulb size={13} color="#BEF264" /> Why this outlook
             </span>
           </div>
           <p style={{ fontSize: 12, color: "var(--text)", margin: "0 0 10px" }}>
@@ -697,7 +696,7 @@ export function CarparkDetail({
       {/* Availability Trend + Multi-Horizon Confidence Band + Past Predicted-vs-Actual Chart */}
       <div className="detail-section">
         <div className="detail-section-title">
-          <span>Trend &amp; Live ML Accuracy (% Free)</span>
+          <span>Availability trend</span>
           <div style={{ display: "flex", gap: 4 }}>
             {([12, 24, 48] as const).map((h) => (
               <button
@@ -736,20 +735,15 @@ export function CarparkDetail({
               marginBottom: 8,
             }}
           >
-            <span>
-              Live {historyHours}h accuracy ({forecastAcc.paired_hours}h paired)
-            </span>
+            <span>Recent {historyHours}h accuracy</span>
             <strong style={{ color: "var(--avail-high)" }}>
-              &plusmn;{forecastAcc.mae_lots} lots MAE
-              {forecastAcc.mae_pp !== null ? ` (${forecastAcc.mae_pp} pp)` : ""}
+              &plusmn;{forecastAcc.mae_lots} lots avg error
             </strong>
           </div>
         )}
 
         {loading ? (
-          <div style={{ height: 160, display: "grid", placeItems: "center", color: "var(--text-muted)" }}>
-            Loading trend...
-          </div>
+          <div className="pa-skeleton" style={{ height: 170 }} aria-label="Loading trend chart" />
         ) : chartData.length > 0 ? (
           <>
             <div style={{ width: "100%", height: 170 }}>
@@ -856,11 +850,13 @@ export function CarparkDetail({
 
       {/* HDB Parking Information */}
       <div className="detail-section">
-        <div className="detail-section-title">Parking Information</div>
+        <div className="detail-section-title">Facility details</div>
         <div className="area-chips" style={{ gap: 6 }}>
-          {activeCp.car_park_type && <span className="pill">{activeCp.car_park_type}</span>}
+          {activeCp.car_park_type && (
+            <span className="pill">{formatFacilityLabel(activeCp.car_park_type)}</span>
+          )}
           {activeCp.type_of_parking_system && (
-            <span className="pill">{activeCp.type_of_parking_system}</span>
+            <span className="pill">{formatFacilityLabel(activeCp.type_of_parking_system)}</span>
           )}
           {activeCp.car_park_decks !== null && (
             <span className="pill num">{activeCp.car_park_decks} decks</span>
@@ -868,23 +864,25 @@ export function CarparkDetail({
           {activeCp.gantry_height !== null && activeCp.gantry_height > 0 ? (
             <span className="pill num">Gantry {activeCp.gantry_height}m</span>
           ) : (
-            <span className="pill">Open-air / No gantry limit</span>
+            <span className="pill">No height limit</span>
           )}
           {activeCp.night_parking && (
-            <span className="pill">Night: {activeCp.night_parking}</span>
+            <span className="pill">Night: {formatFacilityLabel(activeCp.night_parking)}</span>
           )}
-          {activeCp.free_parking && <span className="pill">Free: {activeCp.free_parking}</span>}
+          {activeCp.free_parking && (
+            <span className="pill">Free: {formatFacilityLabel(activeCp.free_parking)}</span>
+          )}
           {activeCp.short_term_parking && (
-            <span className="pill">Short-term: {activeCp.short_term_parking}</span>
+            <span className="pill">Short-term: {formatFacilityLabel(activeCp.short_term_parking)}</span>
           )}
           {activeCp.lots_by_type?.Y && (
             <span className="pill pill-high num">
-              Motorcycle (Y): {activeCp.lots_by_type.Y.lots_available} / {activeCp.lots_by_type.Y.total_lots} free
+              Bike: {activeCp.lots_by_type.Y.lots_available}/{activeCp.lots_by_type.Y.total_lots}
             </span>
           )}
           {activeCp.lots_by_type?.H && (
             <span className="pill pill-mod num">
-              Heavy (H): {activeCp.lots_by_type.H.lots_available} / {activeCp.lots_by_type.H.total_lots} free
+              Heavy: {activeCp.lots_by_type.H.lots_available}/{activeCp.lots_by_type.H.total_lots}
             </span>
           )}
         </div>

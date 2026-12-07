@@ -240,6 +240,30 @@ export function tierColor(tier: AvailabilityTier): string {
   }
 }
 
+export function formatFacilityLabel(raw: string | null | undefined): string {
+  if (!raw) return "—";
+  const norm = raw.trim().toUpperCase();
+  const map: Record<string, string> = {
+    "MULTI-STOREY CAR PARK": "Multi-storey",
+    "SURFACE CAR PARK": "Surface",
+    "BASEMENT CAR PARK": "Basement",
+    "COVERED CAR PARK": "Covered",
+    "MECHANISED CAR PARK": "Mechanised",
+    "SURFACE/MULTI-STOREY CAR PARK": "Surface & Multi-storey",
+    "MECHANISED AND SURFACE CAR PARK": "Mechanised & Surface",
+    "ELECTRONIC PARKING": "Electronic",
+    "COUPON PARKING": "Coupon",
+    "WHOLE DAY": "All day",
+    YES: "Yes",
+    NO: "No",
+  };
+  if (map[norm]) return map[norm];
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
 export function tierLabel(tier: AvailabilityTier): string {
   switch (tier) {
     case "high":
@@ -418,31 +442,31 @@ export function rankCarparks(
     );
 
     const delta = expectedDeltaFromNow(cp, horizon);
-    let reason = "Balanced availability and access";
+    let reason = "Balanced access & availability";
     if (!isCar && !usePred) {
-      const vLabel = vehicle === "Y" ? "Motorcycle (Y)" : "Heavy vehicle (H)";
-      reason = `${vLabel} live: ${cp.lots_available ?? 0} / ${cp.total_lots ?? 0} free`;
+      const vLabel = vehicle === "Y" ? "Bike" : "Heavy";
+      reason = `${vLabel} live · ${cp.lots_available ?? 0}/${cp.total_lots ?? 0} free`;
     } else if (!isCar && usePred) {
-      const vLabel = vehicle === "Y" ? "Motorcycle (Y)" : "Heavy (H)";
-      reason = `${vLabel} +${horizon}h est.: ~${predLots} free (${Math.round((predRate ?? 0) * 100)}%)`;
+      const vLabel = vehicle === "Y" ? "Bike" : "Heavy";
+      reason = `${vLabel} +${horizon}h · ~${predLots} free (${Math.round((predRate ?? 0) * 100)}%)`;
     } else if (cp.data_quality_flag === "constant_full") {
-      reason = "Sensor stuck at 0 lots (>=48h) — verify on site";
+      reason = "Sensor stuck at 0 lots · verify on site";
     } else if (feeEstimate?.isFreeEntireStay) {
-      reason = `Free parking window (${feeEstimate.freeRuleLabel ?? "Sun/PH"})`;
+      reason = `Free parking (${feeEstimate.freeRuleLabel ?? "Sun & PH"})`;
     } else if (feeEstimate && !feeEstimate.isCentralArea) {
-      reason = `Standard HDB rate (~${feeEstimate.formatted} for 2h)`;
+      reason = `Standard HDB rate · ~${feeEstimate.formatted}/2h`;
     } else if (mode === "forecast" && !hasForecast) {
-      reason = "Forecast unavailable — ranked by latest observation";
+      reason = "Live count only · no forecast yet";
     } else if (delta !== null && delta >= 10) {
-      reason = `Availability expected to improve (+${delta} lots in ${horizon}h)`;
+      reason = `Opening up · +${delta} lots in ${horizon}h`;
     } else if (distM !== null && distM <= 450 && effRate >= 0.35) {
-      reason = `Close to destination (${Math.round(distM)}m) with steady lots`;
+      reason = `Close by (${Math.round(distM)}m) · steady spaces`;
     } else if (effRate >= 0.6) {
-      reason = `High expected availability (${Math.round(effRate * 100)}% free)`;
+      reason = `Plenty of spaces · ${Math.round(effRate * 100)}% free`;
     } else if (effRate < 0.2) {
-      reason = "Limited expected availability";
+      reason = "Tight availability · consider a backup";
     } else if (delta !== null && delta <= -10) {
-      reason = `Filling up soon (${delta} lots expected in ${horizon}h)`;
+      reason = `Filling fast · ${delta} lots in ${horizon}h`;
     }
 
     scored.push({
