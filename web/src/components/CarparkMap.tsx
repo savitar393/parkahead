@@ -13,6 +13,7 @@ import {
   type DestinationAnchor,
 } from "../utils/parking";
 import { landmarkKindLabel, landmarkToAnchor, searchLandmarks } from "../utils/landmarks";
+import { SlidingSegmentGroup } from "./MotionPrimitives";
 
 interface Props {
   items: CarparkItem[];
@@ -447,7 +448,10 @@ export function CarparkMap({
           >
             <Search size={14} color="#94A3B8" />
             <input
+              id="map-search-input"
+              name="mapSearch"
               type="search"
+              autoComplete="off"
               value={searchText}
               onFocus={() => setSearchFocused(true)}
               onBlur={() => window.setTimeout(() => setSearchFocused(false), 180)}
@@ -520,37 +524,57 @@ export function CarparkMap({
         </div>
 
         <div className="map-controls-group">
-          <div className="segmented" role="group" aria-label="Map layer mode">
-            <button
-              type="button"
-              className={`seg-btn ${mapView === "markers" ? "active-now" : ""}`}
-              onClick={() => setMapView("markers")}
+          <div className="map-layer-pill-group">
+            <SlidingSegmentGroup
+              activeKey={mapView}
+              tone={mapView === "heatmap" ? "violet" : "lime"}
+              className="segmented"
+              role="group"
+              aria-label="Map layer mode"
             >
-              Markers
-            </button>
+              <button
+                type="button"
+                data-slide-key="markers"
+                className={`seg-btn ${mapView === "markers" ? "active-now" : ""}`}
+                onClick={() => setMapView("markers")}
+              >
+                Markers
+              </button>
+              <button
+                type="button"
+                data-slide-key="heatmap"
+                className={`seg-btn ${mapView === "heatmap" ? "active-forecast" : ""}`}
+                style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                onClick={() => setMapView("heatmap")}
+                title="Visualize island-wide parking pressure hotspots"
+              >
+                <Flame size={12} /> Heatmap
+              </button>
+            </SlidingSegmentGroup>
+
             <button
               type="button"
-              className={`seg-btn ${mapView === "heatmap" ? "active-forecast" : ""}`}
-              style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
-              onClick={() => setMapView("heatmap")}
-              title="Visualize island-wide parking pressure hotspots"
-            >
-              <Flame size={12} /> Heatmap
-            </button>
-            <button
-              type="button"
-              className={`seg-btn ${showTraffic ? "active-now" : ""}`}
-              style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+              className={`map-traffic-toggle ${showTraffic ? "active" : ""}`}
               onClick={() => setShowTraffic((v) => !v)}
+              aria-pressed={showTraffic}
               title="Overlay live LTA DataMall congested roads & traffic incidents"
             >
-              <Activity size={12} /> {trafficLoading ? "LTA..." : "Traffic"}
+              <Activity size={12} className={trafficLoading ? "spin" : ""} />{" "}
+              {trafficLoading ? "LTA..." : "Traffic"}
             </button>
           </div>
 
-          <div className="segmented" role="group" aria-label="Availability time horizon">
+          <SlidingSegmentGroup
+            activeKey={effectiveMode === "now" ? "now" : String(horizon)}
+            tone={effectiveMode === "now" ? "lime" : "violet"}
+            className="segmented"
+            role="group"
+            aria-label="Availability time horizon"
+            depsKey={`${hasVehicleForecast}-${supportedHorizons.join(",")}`}
+          >
             <button
               type="button"
+              data-slide-key="now"
               className={`seg-btn ${effectiveMode === "now" ? "active-now" : ""}`}
               onClick={() => {
                 setIsPlaying(false);
@@ -564,6 +588,7 @@ export function CarparkMap({
                 <button
                   key={h}
                   type="button"
+                  data-slide-key={String(h)}
                   className={`seg-btn num ${
                     effectiveMode === "forecast" && horizon === h ? "active-forecast" : ""
                   }`}
@@ -576,10 +601,10 @@ export function CarparkMap({
                   +{h}h
                 </button>
               ))}
-            {hasVehicleForecast && (
+            {hasVehicleForecast && supportedHorizons.length > 0 && (
               <button
                 type="button"
-                className={`seg-btn map-play-btn ${isPlaying ? "active-now" : ""}`}
+                className={`seg-btn map-play-btn ${isPlaying ? "is-playing" : ""}`}
                 onClick={() => setIsPlaying((p) => !p)}
                 aria-label={isPlaying ? "Pause forecast timeline" : "Animate forecast timeline"}
                 title={isPlaying ? "Pause Now → +3h loop" : "Play Now → +1h → +2h → +3h timeline"}
@@ -587,11 +612,11 @@ export function CarparkMap({
                 {isPlaying ? <Pause size={12} /> : <Play size={12} />}
               </button>
             )}
-          </div>
+          </SlidingSegmentGroup>
         </div>
       </div>
 
-      <div className="map-legend">
+      <div key={mapView} className="map-legend pa-legend-fade">
         {mapView === "heatmap" ? (
           <>
             <span className="legend-item">

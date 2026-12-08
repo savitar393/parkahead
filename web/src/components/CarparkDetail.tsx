@@ -60,6 +60,7 @@ import {
   type DestinationAnchor,
 } from "../utils/parking";
 import { estimateHdbFee, estimateOvernightHdbFee } from "../utils/fees";
+import { AnimatedNumber, AvailabilityMeter, SlidingSegmentGroup } from "./MotionPrimitives";
 
 interface Props {
   carpark: CarparkItem;
@@ -457,7 +458,13 @@ export function CarparkDetail({
             <span className="pill pill-high">FREE (Sun/PH)</span>
           )}
         </div>
-        <div className="fee-duration-row" role="group" aria-label="Parking stay duration">
+        <SlidingSegmentGroup
+          activeKey={feeStay}
+          tone="lime-soft"
+          className="fee-duration-row"
+          role="group"
+          aria-label="Parking stay duration"
+        >
           {(
             [
               ["1h", "1h"],
@@ -469,14 +476,14 @@ export function CarparkDetail({
             <button
               key={val}
               type="button"
-              className={`btn-secondary ${feeStay === val ? "active-lime" : ""}`}
-              style={{ padding: "4px 9px", fontSize: 11.5 }}
+              data-slide-key={val}
+              className={`fee-seg-btn ${feeStay === val ? "active" : ""}`}
               onClick={() => setFeeStay(val)}
             >
               {label}
             </button>
           ))}
-        </div>
+        </SlidingSegmentGroup>
         <div className="fee-card-top num">
           <div
             style={{
@@ -517,7 +524,7 @@ export function CarparkDetail({
           <div className="mini-metric">
             <div className="mini-metric-label">Available now</div>
             <div style={{ fontSize: 22, fontWeight: 800, color: tierColor(curTier), marginTop: 2 }}>
-              {activeCp.lots_available ?? "—"}
+              <AnimatedNumber value={activeCp.lots_available} />
               <span style={{ fontSize: 12, fontWeight: 400, color: "var(--text-muted)" }}>
                 {" "}
                 / {activeCp.total_lots ?? "—"}
@@ -525,6 +532,9 @@ export function CarparkDetail({
             </div>
             <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
               {curRate !== null ? `${Math.round(curRate * 100)}% available` : "No observation"}
+            </div>
+            <div style={{ marginTop: 7 }}>
+              <AvailabilityMeter ratio={curRate} color={tierColor(curTier)} label="Current availability" />
             </div>
           </div>
 
@@ -540,7 +550,7 @@ export function CarparkDetail({
                 <div
                   style={{ fontSize: 22, fontWeight: 800, color: tierColor(predTier), marginTop: 2 }}
                 >
-                  {predLots}
+                  <AnimatedNumber value={predLots} />
                   <span style={{ fontSize: 12, fontWeight: 400, color: "var(--text-muted)" }}>
                     {" "}
                     lots
@@ -564,6 +574,9 @@ export function CarparkDetail({
                     80% band: {predBand.available_lots_low}–{predBand.available_lots_high} lots
                   </div>
                 )}
+                <div style={{ marginTop: 6 }}>
+                  <AvailabilityMeter ratio={predRate} color={tierColor(predTier)} label="Forecast availability" />
+                </div>
               </>
             ) : (
               <>
@@ -580,7 +593,14 @@ export function CarparkDetail({
 
         {/* +1h / +2h / +3h Selectable Trajectory Tiles */}
         {availableHorizons.length > 1 && (
-          <div className="horizon-strip num" role="group" aria-label="Forecast horizon selector">
+          <SlidingSegmentGroup
+            activeKey={String(horizon)}
+            tone="violet-soft"
+            className="horizon-strip num"
+            role="group"
+            aria-label="Forecast horizon selector"
+            depsKey={availableHorizons.join(",")}
+          >
             {availableHorizons.map((h) => {
               const hf = horizonForecast(activeCp, h)!;
               const d = expectedDeltaFromNow(activeCp, h);
@@ -589,6 +609,7 @@ export function CarparkDetail({
                 <button
                   key={h}
                   type="button"
+                  data-slide-key={String(h)}
                   className={`horizon-tile ${horizon === h ? "active" : ""}`}
                   onClick={() => onHorizonChange(h)}
                 >
@@ -621,7 +642,7 @@ export function CarparkDetail({
                 </button>
               );
             })}
-          </div>
+          </SlidingSegmentGroup>
         )}
 
         <div
@@ -697,24 +718,25 @@ export function CarparkDetail({
       <div className="detail-section">
         <div className="detail-section-title">
           <span>Availability trend</span>
-          <div style={{ display: "flex", gap: 4 }}>
+          <SlidingSegmentGroup
+            activeKey={String(historyHours)}
+            tone="lime-soft"
+            className="mini-segment"
+            role="group"
+            aria-label="History window"
+          >
             {([12, 24, 48] as const).map((h) => (
               <button
                 key={h}
                 type="button"
-                className={`btn-ghost ${historyHours === h ? "active-lime" : ""}`}
-                style={{
-                  padding: "2px 7px",
-                  fontSize: 11,
-                  color: historyHours === h ? "var(--accent)" : "var(--text-muted)",
-                  border: historyHours === h ? "1px solid rgba(190,242,100,0.4)" : "1px solid transparent",
-                }}
+                data-slide-key={String(h)}
+                className={`mini-seg-btn ${historyHours === h ? "active" : ""}`}
                 onClick={() => setHistoryHours(h)}
               >
                 {h}h
               </button>
             ))}
-          </div>
+          </SlidingSegmentGroup>
         </div>
 
         {forecastAcc && forecastAcc.paired_hours > 0 && forecastAcc.mae_lots !== null && (

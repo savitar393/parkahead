@@ -28,6 +28,7 @@ import {
 } from "recharts";
 import { api, type AdminUsersResponse, type ModelHealthResponse, type SummaryResponse } from "../api";
 import { UrbanPlannerPanel } from "./UrbanPlannerPanel";
+import { AnimatedNumber, SlidingSegmentGroup } from "./MotionPrimitives";
 
 interface Props {
   summary: SummaryResponse | null;
@@ -164,10 +165,18 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
               </p>
             </div>
 
-            <div className="segmented" role="tablist">
+            <SlidingSegmentGroup
+              activeKey={subTab}
+              tone={subTab === "methodology" ? "violet" : "lime"}
+              className="segmented"
+              role="tablist"
+              aria-label="Insights views"
+              depsKey={String(usersData?.total_users ?? 0)}
+            >
               <button
                 type="button"
                 role="tab"
+                data-slide-key="historical"
                 aria-selected={subTab === "historical"}
                 className={`seg-btn ${subTab === "historical" ? "active-now" : ""}`}
                 onClick={() => setSubTab("historical")}
@@ -178,6 +187,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
               <button
                 type="button"
                 role="tab"
+                data-slide-key="urban"
                 aria-selected={subTab === "urban"}
                 className={`seg-btn ${subTab === "urban" ? "active-now" : ""}`}
                 onClick={() => setSubTab("urban")}
@@ -188,6 +198,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
               <button
                 type="button"
                 role="tab"
+                data-slide-key="methodology"
                 aria-selected={subTab === "methodology"}
                 className={`seg-btn ${subTab === "methodology" ? "active-forecast" : ""}`}
                 onClick={() => setSubTab("methodology")}
@@ -198,6 +209,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
               <button
                 type="button"
                 role="tab"
+                data-slide-key="users"
                 aria-selected={subTab === "users"}
                 className={`seg-btn ${subTab === "users" ? "active-now" : ""}`}
                 onClick={() => setSubTab("users")}
@@ -205,7 +217,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
                 <Users size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
                 Users ({usersData?.total_users ?? 0})
               </button>
-            </div>
+            </SlidingSegmentGroup>
           </div>
         </section>
 
@@ -327,19 +339,25 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
                     <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 6 }}>
                       Day of week
                     </div>
-                    <div className="area-chips">
+                    <SlidingSegmentGroup
+                      activeKey={String(selectedDay)}
+                      tone="lime-soft"
+                      className="day-segment"
+                      role="group"
+                      aria-label="Day of week"
+                    >
                       {DAY_SHORT.map((name, idx) => (
                         <button
                           key={name}
                           type="button"
-                          className={`btn-secondary ${selectedDay === idx ? "active-lime" : ""}`}
-                          style={{ padding: "5px 11px", fontSize: 12 }}
+                          data-slide-key={String(idx)}
+                          className={`day-seg-btn ${selectedDay === idx ? "active" : ""}`}
                           onClick={() => setSelectedDay(idx)}
                         >
                           {name}
                         </button>
                       ))}
-                    </div>
+                    </SlidingSegmentGroup>
                   </div>
 
                   <div>
@@ -375,7 +393,13 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
                       {DAY_NAMES[selectedDay]} at {String(selectedHour).padStart(2, "0")}:00 SGT
                     </div>
                     <div className="num" style={{ fontSize: 34, fontWeight: 800, color: "var(--historical)", marginTop: 4 }}>
-                      {typicalFreeSelected !== undefined ? `${typicalFreeSelected.toFixed(1)}%` : "—"}
+                      {typicalFreeSelected !== undefined ? (
+                        <>
+                          <AnimatedNumber value={typicalFreeSelected} decimals={1} />%
+                        </>
+                      ) : (
+                        "—"
+                      )}
                     </div>
                     <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
                       Typical island-wide free car lots (capacity-weighted)

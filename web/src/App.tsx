@@ -16,6 +16,7 @@ import {
   LogOut,
 } from "lucide-react";
 import { BrandLogo } from "./components/BrandLogo";
+import { useSlidingIndicator } from "./components/MotionPrimitives";
 import {
   api,
   clearAuthSession,
@@ -92,6 +93,7 @@ export default function App() {
   const [savedPlaces, setSavedPlaces] = useState<SavedPlace[]>(() => loadSavedPlaces());
   const [recentSearches, setRecentSearches] = useState<string[]>(() => loadRecentSearches());
   const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [hoveredNavId, setHoveredNavId] = useState<PageId | null>(null);
   const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem("parkahead_rail_collapsed") === "1";
@@ -323,6 +325,26 @@ export default function App() {
     ...(isAdmin ? [{ id: "insights" as PageId, label: "Insights", icon: <BarChart3 size={18} /> }] : []),
   ];
 
+  const activeDesktopNavKey = navItems.some((item) => item.id === page) ? page : null;
+  const activeMobileNavKey = mobileNavItems.some((item) => item.id === page) ? page : null;
+  const navDepsKey = `${isAuthenticated}-${isAdmin}-${railCollapsed}-${navItems.length}`;
+  const mobileDepsKey = `${isAuthenticated}-${isAdmin}-${mobileNavItems.length}`;
+
+  const desktopActiveSlide = useSlidingIndicator<HTMLElement>(activeDesktopNavKey, navDepsKey);
+  const desktopHoverSlide = useSlidingIndicator<HTMLElement>(
+    hoveredNavId && hoveredNavId !== activeDesktopNavKey ? hoveredNavId : null,
+    navDepsKey
+  );
+  const mobileActiveSlide = useSlidingIndicator<HTMLElement>(activeMobileNavKey, mobileDepsKey);
+
+  const setDesktopNavRef = useCallback(
+    (node: HTMLElement | null) => {
+      desktopActiveSlide.containerRef.current = node;
+      desktopHoverSlide.containerRef.current = node;
+    },
+    [desktopActiveSlide.containerRef, desktopHoverSlide.containerRef]
+  );
+
   const cohortCount = modelHealth?.active_model?.cohort_size;
   const horizonsLabel = (forecastMeta?.supported_horizons_hours ?? [1, 2, 3])
     .map((h) => `+${h}h`)
@@ -366,21 +388,58 @@ export default function App() {
                 </div>
               </button>
 
-              <nav className="pa-nav">
+              <nav
+                ref={setDesktopNavRef}
+                className="pa-nav"
+                onMouseLeave={() => setHoveredNavId(null)}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`pa-nav-hover-pill ${desktopHoverSlide.animate ? "is-ready" : ""} ${
+                    desktopHoverSlide.rect ? "is-visible" : ""
+                  }`}
+                  style={
+                    desktopHoverSlide.rect
+                      ? {
+                          height: `${desktopHoverSlide.rect.height}px`,
+                          transform: `translate3d(0, ${desktopHoverSlide.rect.y}px, 0)`,
+                        }
+                      : undefined
+                  }
+                />
+                <span
+                  aria-hidden="true"
+                  className={`pa-nav-active-pill ${desktopActiveSlide.animate ? "is-ready" : ""} ${
+                    desktopActiveSlide.rect ? "is-visible" : ""
+                  }`}
+                  style={
+                    desktopActiveSlide.rect
+                      ? {
+                          height: `${desktopActiveSlide.rect.height}px`,
+                          transform: `translate3d(0, ${desktopActiveSlide.rect.y}px, 0)`,
+                        }
+                      : undefined
+                  }
+                />
                 {navItems.map((item) => (
                   <button
                     key={item.id}
                     type="button"
+                    data-slide-key={item.id}
                     className={`pa-nav-btn ${page === item.id ? "active" : ""}`}
                     onClick={() => navigateTo(item.id)}
+                    onMouseEnter={() => setHoveredNavId(item.id)}
+                    onFocus={() => setHoveredNavId(item.id)}
+                    onBlur={() => setHoveredNavId(null)}
                     title={railCollapsed ? item.label : undefined}
                     aria-label={item.label}
+                    aria-current={page === item.id ? "page" : undefined}
                   >
                     <span className="pa-nav-btn-left">
                       <span className="pa-nav-icon">{item.icon}</span>
                       <span className="pa-nav-label">{item.label}</span>
                     </span>
-                    {item.locked && <Lock size={13} style={{ opacity: 0.6 }} aria-hidden="true" />}
+                    {item.locked && <Lock size={13} className="pa-nav-lock" aria-hidden="true" />}
                     {!item.locked && item.badge !== undefined && <span className="pa-badge-count num">{item.badge}</span>}
                   </button>
                 ))}
@@ -581,14 +640,14 @@ export default function App() {
         {isAuthenticated && compareIds.length > 0 && page !== "compare" && (
           <button
             type="button"
-            className="btn-primary"
+            className="btn-primary pa-fab"
             onClick={() => setPage("compare")}
             style={{
               position: "fixed",
               right: 16,
               bottom: 74,
               zIndex: 850,
-              boxShadow: "0 6px 20px rgba(0,0,0,0.45)",
+              boxShadow: "0 8px 24px rgba(0,0,0,0.48)",
               padding: "9px 14px",
               fontSize: 12.5,
             }}
@@ -600,16 +659,34 @@ export default function App() {
 
       {/* Mobile Bottom Navigation */}
       <nav
+        ref={mobileActiveSlide.containerRef}
         className="pa-mobile-nav"
         aria-label="Mobile navigation"
         style={{ gridTemplateColumns: `repeat(${mobileNavItems.length}, 1fr)` }}
       >
+        <span
+          aria-hidden="true"
+          className={`pa-mobile-indicator ${mobileActiveSlide.animate ? "is-ready" : ""} ${
+            mobileActiveSlide.rect ? "is-visible" : ""
+          }`}
+          style={
+            mobileActiveSlide.rect
+              ? {
+                  width: `${mobileActiveSlide.rect.width}px`,
+                  height: `${mobileActiveSlide.rect.height}px`,
+                  transform: `translate3d(${mobileActiveSlide.rect.x}px, ${mobileActiveSlide.rect.y}px, 0)`,
+                }
+              : undefined
+          }
+        />
         {mobileNavItems.map((item) => (
           <button
             key={item.id}
             type="button"
+            data-slide-key={item.id}
             className={`pa-mobile-btn ${page === item.id ? "active" : ""}`}
             onClick={() => navigateTo(item.id)}
+            aria-current={page === item.id ? "page" : undefined}
           >
             {item.icon}
             <span>{item.label}</span>

@@ -16,6 +16,7 @@ import {
   forecastConfidenceBand,
   formatSgtShort,
 } from "../utils/parking";
+import { AnimatedNumber, SlidingSegmentGroup } from "./MotionPrimitives";
 
 interface Props {
   carparks: CarparkItem[];
@@ -109,18 +110,26 @@ export function ForecastView({
             </div>
 
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-              <div className="segmented" role="group" aria-label="Forecast horizon">
+              <SlidingSegmentGroup
+                activeKey={String(horizon)}
+                tone="violet"
+                className="segmented"
+                role="group"
+                aria-label="Forecast horizon"
+                depsKey={supportedHorizons.join(",")}
+              >
                 {supportedHorizons.map((h) => (
                   <button
                     key={h}
                     type="button"
+                    data-slide-key={String(h)}
                     className={`seg-btn num ${horizon === h ? "active-forecast" : ""}`}
                     onClick={() => onHorizonChange(h)}
                   >
                     +{h}h
                   </button>
                 ))}
-              </div>
+              </SlidingSegmentGroup>
               <span className="pill pill-forecast num">
                 Target: {formatSgtShort(activeTargetIso)}
               </span>
@@ -136,17 +145,17 @@ export function ForecastView({
             <div className="mini-metric" style={{ padding: "12px 14px" }}>
               <div className="mini-metric-label">Opening up (+3+ lots)</div>
               <div className="num" style={{ fontSize: 24, fontWeight: 800, color: "var(--avail-high)", marginTop: 3 }}>
-                {stats.improving.toLocaleString()}
+                <AnimatedNumber value={stats.improving} />
               </div>
               <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-                Steady (&plusmn;2 lots): {stats.steady.toLocaleString()}
+                Steady (&plusmn;2 lots): <AnimatedNumber value={stats.steady} />
               </div>
             </div>
 
             <div className="mini-metric" style={{ padding: "12px 14px" }}>
               <div className="mini-metric-label">Filling up (-3+ lots)</div>
               <div className="num" style={{ fontSize: 24, fontWeight: 800, color: "var(--avail-low)", marginTop: 3 }}>
-                {stats.decreasing.toLocaleString()}
+                <AnimatedNumber value={stats.decreasing} />
               </div>
               <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
                 Getting busier in +{horizon}h
@@ -158,7 +167,7 @@ export function ForecastView({
                 Active forecast coverage
               </div>
               <div className="num" style={{ fontSize: 24, fontWeight: 800, color: "var(--text)", marginTop: 3 }}>
-                {stats.totalScored.toLocaleString()}
+                <AnimatedNumber value={stats.totalScored} />
                 <span style={{ fontSize: 12, fontWeight: 400, color: "var(--text-muted)" }}>
                   {" "}
                   lots

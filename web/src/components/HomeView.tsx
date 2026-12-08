@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { VisitPlan } from "./VisitPlan";
+import { useSlidingIndicator } from "./MotionPrimitives";
 import {
   Search,
   MapPin,
@@ -203,6 +204,8 @@ export function HomeView({
   };
 
   const supportedHorizons = (forecastMeta?.supported_horizons_hours ?? [1, 2, 3]) as ForecastHorizon[];
+  const activeTimeKey = mode === "now" ? "now" : String(horizon);
+  const timeSlide = useSlidingIndicator<HTMLDivElement>(activeTimeKey, supportedHorizons.join(","));
   const arrivalSlot = (h: ForecastHorizon) => addHoursIso(forecastMeta?.input_slot_sgt, h) ??
     addHoursIso(forecastMeta?.target_slot_sgt, h - 1);
 
@@ -269,7 +272,10 @@ export function HomeView({
               <div className="home-input-wrap">
                 <Search size={17} color="#94A3B8" />
                 <input
+                  id="home-search-input"
+                  name="destination"
                   type="search"
+                  autoComplete="off"
                   value={query}
                   onChange={(e) => { setQuery(e.target.value); setVisitPostal(null); }}
                   placeholder="Postal code, MRT, mall, area, or car park code..."
@@ -298,6 +304,7 @@ export function HomeView({
               suggestions.areas.length > 0 ||
               suggestions.carparks.length > 0) && (
               <div
+                className="pa-dropdown-enter"
                 style={{
                   background: "var(--bg)",
                   border: "1px solid var(--border-strong)",
@@ -372,9 +379,25 @@ export function HomeView({
               >
                 Arrival time
               </div>
-              <div className="time-choice-grid">
+              <div ref={timeSlide.containerRef} className="time-choice-grid pa-slide-group">
+                <span
+                  aria-hidden="true"
+                  className={`pa-time-grid-thumb ${mode === "now" ? "tone-now" : "tone-forecast"} ${
+                    timeSlide.animate ? "is-ready" : ""
+                  } ${timeSlide.rect ? "is-visible" : ""}`}
+                  style={
+                    timeSlide.rect
+                      ? {
+                          width: `${timeSlide.rect.width}px`,
+                          height: `${timeSlide.rect.height}px`,
+                          transform: `translate3d(${timeSlide.rect.x}px, ${timeSlide.rect.y}px, 0)`,
+                        }
+                      : undefined
+                  }
+                />
                 <button
                   type="button"
+                  data-slide-key="now"
                   className={`time-choice-card ${mode === "now" ? "selected-now" : ""}`}
                   aria-pressed={mode === "now"}
                   onClick={() => onModeChange("now")}
@@ -397,6 +420,7 @@ export function HomeView({
                     <button
                       key={h}
                       type="button"
+                      data-slide-key={String(h)}
                       className={`time-choice-card ${isSelected ? "selected-forecast" : ""}`}
                       aria-pressed={isSelected}
                       onClick={() => {

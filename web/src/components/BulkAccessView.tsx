@@ -21,6 +21,7 @@ import {
   type AuthSession,
 } from "../api";
 import { BrandLogo } from "./BrandLogo";
+import { SlidingSegmentGroup } from "./MotionPrimitives";
 
 interface Props {
   session: AuthSession | null;
@@ -223,7 +224,7 @@ export function BulkAccessView({
                 className="btn-secondary"
                 onClick={() => copyText("token", session.token)}
               >
-                {copiedKey === "token" ? <Check size={14} color="#4ADE80" /> : <Copy size={14} />}
+                {copiedKey === "token" ? <Check size={14} color="#4ADE80" className="pa-icon-pop" /> : <Copy size={14} />}
                 {copiedKey === "token" ? "Copied" : "Copy"}
               </button>
             </div>
@@ -283,10 +284,17 @@ export function BulkAccessView({
             </div>
           )}
 
-          <div className="auth-switcher" role="tablist" aria-label="Authentication mode">
+          <SlidingSegmentGroup
+            activeKey={authTab}
+            tone="lime-soft"
+            className="auth-switcher"
+            role="tablist"
+            aria-label="Authentication mode"
+          >
             <button
               type="button"
               role="tab"
+              data-slide-key="login"
               aria-selected={authTab === "login"}
               className={`auth-tab ${authTab === "login" ? "active" : ""}`}
               onClick={() => {
@@ -299,6 +307,7 @@ export function BulkAccessView({
             <button
               type="button"
               role="tab"
+              data-slide-key="register"
               aria-selected={authTab === "register"}
               className={`auth-tab ${authTab === "register" ? "active" : ""}`}
               onClick={() => {
@@ -308,7 +317,7 @@ export function BulkAccessView({
             >
               <UserPlus size={14} /> Create account
             </button>
-          </div>
+          </SlidingSegmentGroup>
 
           <form key={authTab} onSubmit={handleSubmit} className="auth-form pa-subview-enter" style={{ gap: 13 }}>
             {authTab === "register" && (

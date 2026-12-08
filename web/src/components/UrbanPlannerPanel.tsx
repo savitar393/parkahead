@@ -25,6 +25,7 @@ import {
 } from "recharts";
 import { api, type UrbanAnalyticsResponse } from "../api";
 import { formatSgtShort } from "../utils/parking";
+import { SlidingSegmentGroup } from "./MotionPrimitives";
 
 interface Props {
   onOpenCarpark: (id: string) => void;
@@ -450,9 +451,16 @@ export function UrbanPlannerPanel({ onOpenCarpark }: Props) {
           <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <Zap size={16} color="#BEF264" /> Singapore Green Plan 2030 — EV Charger Siting (168h Real Profile)
           </span>
-          <div className="segmented">
+          <SlidingSegmentGroup
+            activeKey={evMode}
+            tone={evMode === "fast" ? "violet" : "lime"}
+            className="segmented"
+            role="group"
+            aria-label="EV charger type"
+          >
             <button
               type="button"
+              data-slide-key="overnight"
               className={`seg-btn ${evMode === "overnight" ? "active-now" : ""}`}
               onClick={() => setEvMode("overnight")}
             >
@@ -460,12 +468,13 @@ export function UrbanPlannerPanel({ onOpenCarpark }: Props) {
             </button>
             <button
               type="button"
+              data-slide-key="fast"
               className={`seg-btn ${evMode === "fast" ? "active-forecast" : ""}`}
               onClick={() => setEvMode("fast")}
             >
               Daytime Fast Chargers
             </button>
-          </div>
+          </SlidingSegmentGroup>
         </div>
         <p style={{ color: "var(--text-muted)", fontSize: 12.5, margin: "0 0 12px" }}>
           {evMode === "overnight"
@@ -519,9 +528,17 @@ export function UrbanPlannerPanel({ onOpenCarpark }: Props) {
             <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <Building2 size={16} color="#38BDF8" /> Land Capacity Audit ({data.history_hours_analyzed}h Window)
             </span>
-            <div className="segmented">
+            <SlidingSegmentGroup
+              activeKey={auditMode}
+              tone={auditMode === "bottlenecks" ? "violet" : "lime"}
+              className="segmented"
+              role="group"
+              aria-label="Land capacity audit view"
+              depsKey={`${land.underutilized_count}-${land.chronic_bottleneck_count}`}
+            >
               <button
                 type="button"
+                data-slide-key="underutilized"
                 className={`seg-btn ${auditMode === "underutilized" ? "active-now" : ""}`}
                 onClick={() => setAuditMode("underutilized")}
               >
@@ -529,12 +546,13 @@ export function UrbanPlannerPanel({ onOpenCarpark }: Props) {
               </button>
               <button
                 type="button"
+                data-slide-key="bottlenecks"
                 className={`seg-btn ${auditMode === "bottlenecks" ? "active-forecast" : ""}`}
                 onClick={() => setAuditMode("bottlenecks")}
               >
                 Bottlenecks ({land.chronic_bottleneck_count})
               </button>
-            </div>
+            </SlidingSegmentGroup>
           </div>
           <p style={{ color: "var(--text-muted)", fontSize: 12, margin: "0 0 10px" }}>
             {auditMode === "underutilized"

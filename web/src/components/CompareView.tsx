@@ -26,6 +26,7 @@ import {
   tierColor,
   type DestinationAnchor,
 } from "../utils/parking";
+import { AvailabilityMeter } from "./MotionPrimitives";
 
 interface Props {
   carparks: CarparkItem[];
@@ -132,6 +133,7 @@ export function CompareView({
               </div>
               {suggestions.length > 0 && (
                 <div
+                  className="pa-dropdown-enter"
                   style={{
                     marginTop: 6,
                     background: "var(--bg)",
@@ -254,6 +256,9 @@ export function CompareView({
                       <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
                         {curRate !== null ? `${Math.round(curRate * 100)}% free` : "—"}
                       </div>
+                      <div style={{ marginTop: 6 }}>
+                        <AvailabilityMeter ratio={curRate} color={tierColor(curTier)} />
+                      </div>
                     </div>
                     <div
                       className="mini-metric"
@@ -271,6 +276,9 @@ export function CompareView({
                           : predRate !== null
                           ? `${Math.round(predRate * 100)}% free`
                           : "Unavailable"}
+                      </div>
+                      <div style={{ marginTop: 6 }}>
+                        <AvailabilityMeter ratio={predRate} color={tierColor(predTier)} />
                       </div>
                     </div>
                   </div>

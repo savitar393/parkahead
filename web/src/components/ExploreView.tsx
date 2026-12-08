@@ -27,6 +27,7 @@ import type {
 } from "../api";
 import { CarparkMap } from "./CarparkMap";
 import { CarparkDetail } from "./CarparkDetail";
+import { AnimatedNumber, AvailabilityMeter, SlidingSegmentGroup } from "./MotionPrimitives";
 import {
   POPULAR_AREAS,
   WEIGHT_PRESETS,
@@ -288,7 +289,10 @@ export const ExploreView = memo(function ExploreView({
       <div className="guest-explore-shell">
         <section className="guest-map-bar">
           <div className="guest-map-title-group">
-            <span className="guest-map-eyebrow">Singapore HDB Parking</span>
+            <span className="guest-map-eyebrow">
+              <span className="pa-dot pa-dot-live" style={{ background: "var(--avail-high)" }} />
+              Singapore HDB Parking
+            </span>
             <h1 className="guest-map-heading">Know before you drive.</h1>
             <span className="guest-map-sub">
               Live spaces across {carparks.length > 0 ? carparks.length.toLocaleString() : "1,800+"} lots. Sign in to unlock 1–3h AI forecasts &amp; fees.
@@ -340,7 +344,7 @@ export const ExploreView = memo(function ExploreView({
           />
 
           {guestSelected && (
-            <div key={guestSelected.carpark_number} className="guest-preview-card">
+            <div className="guest-preview-card">
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
@@ -373,9 +377,17 @@ export const ExploreView = memo(function ExploreView({
                 />
                 <span style={{ color: "var(--text-muted)" }}>Available now:</span>
                 <strong style={{ color: guestTier ? tierColor(guestTier) : "var(--text)" }}>
-                  {guestSelected.lots_available ?? "—"}
+                  <AnimatedNumber value={guestSelected.lots_available} />
                 </strong>
                 <span style={{ color: "var(--text-subtle)" }}>/ {guestSelected.total_lots ?? "—"}</span>
+              </div>
+
+              <div style={{ marginTop: 8 }}>
+                <AvailabilityMeter
+                  ratio={guestRate}
+                  color={guestTier ? tierColor(guestTier) : "var(--unavailable)"}
+                  label="Current availability"
+                />
               </div>
 
               <button
@@ -445,9 +457,17 @@ export const ExploreView = memo(function ExploreView({
             </button>
           </div>
 
-          <div className="vehicle-row" role="group" aria-label="Vehicle lot type">
+          <SlidingSegmentGroup
+            activeKey={vehicle}
+            tone="lime-soft"
+            className="vehicle-row"
+            role="group"
+            aria-label="Vehicle lot type"
+            depsKey={`${vehicleCounts.Y}-${vehicleCounts.H}`}
+          >
             <button
               type="button"
+              data-slide-key="C"
               className={`vehicle-pill ${vehicle === "C" ? "active" : ""}`}
               onClick={() => setVehicle("C")}
             >
@@ -455,6 +475,7 @@ export const ExploreView = memo(function ExploreView({
             </button>
             <button
               type="button"
+              data-slide-key="Y"
               className={`vehicle-pill ${vehicle === "Y" ? "active" : ""}`}
               onClick={() => setVehicle("Y")}
               title="HDB motorcycle lots (live availability)"
@@ -464,6 +485,7 @@ export const ExploreView = memo(function ExploreView({
             </button>
             <button
               type="button"
+              data-slide-key="H"
               className={`vehicle-pill ${vehicle === "H" ? "active" : ""}`}
               onClick={() => setVehicle("H")}
               title="HDB heavy vehicle lots (live availability)"
@@ -471,47 +493,56 @@ export const ExploreView = memo(function ExploreView({
               <Truck size={12} /> Heavy (H)
               {vehicleCounts.H > 0 && <span className="num">· {vehicleCounts.H}</span>}
             </button>
-          </div>
+          </SlidingSegmentGroup>
 
-          <div className="preset-row" role="group" aria-label="Ranking preference">
-            <button
-              type="button"
-              className={`btn-secondary ${preset === "balanced" ? "active-lime" : ""}`}
-              style={{ padding: "5px 10px", fontSize: 12 }}
-              onClick={() => handlePreset("balanced")}
+          <div className="preset-row" style={{ alignItems: "center" }}>
+            <SlidingSegmentGroup
+              activeKey={preset}
+              tone="lime-soft"
+              className="preset-segment"
+              role="group"
+              aria-label="Ranking preference"
             >
-              Balanced
-            </button>
-            <button
-              type="button"
-              className={`btn-secondary ${preset === "nearest" ? "active-lime" : ""}`}
-              style={{ padding: "5px 10px", fontSize: 12 }}
-              onClick={() => handlePreset("nearest")}
-            >
-              Nearest
-            </button>
-            <button
-              type="button"
-              className={`btn-secondary ${preset === "most_available" ? "active-lime" : ""}`}
-              style={{ padding: "5px 10px", fontSize: 12 }}
-              onClick={() => handlePreset("most_available")}
-            >
-              Most Available
-            </button>
-            <button
-              type="button"
-              className={`btn-secondary ${preset === "cheapest" ? "active-lime" : ""}`}
-              style={{ padding: "5px 9px", fontSize: 12 }}
-              onClick={() => handlePreset("cheapest")}
-              title="Prioritize FREE Sun/PH windows and standard S$0.60/30m carparks"
-            >
-              <Coins size={12} /> Cheapest
-            </button>
+              <button
+                type="button"
+                data-slide-key="balanced"
+                className={`preset-seg-btn ${preset === "balanced" ? "active" : ""}`}
+                onClick={() => handlePreset("balanced")}
+              >
+                Balanced
+              </button>
+              <button
+                type="button"
+                data-slide-key="nearest"
+                className={`preset-seg-btn ${preset === "nearest" ? "active" : ""}`}
+                onClick={() => handlePreset("nearest")}
+              >
+                Nearest
+              </button>
+              <button
+                type="button"
+                data-slide-key="most_available"
+                className={`preset-seg-btn ${preset === "most_available" ? "active" : ""}`}
+                onClick={() => handlePreset("most_available")}
+              >
+                Most Free
+              </button>
+              <button
+                type="button"
+                data-slide-key="cheapest"
+                className={`preset-seg-btn ${preset === "cheapest" ? "active" : ""}`}
+                onClick={() => handlePreset("cheapest")}
+                title="Prioritize FREE Sun/PH windows and standard S$0.60/30m carparks"
+              >
+                <Coins size={11} /> Cheapest
+              </button>
+            </SlidingSegmentGroup>
             <button
               type="button"
               className={`btn-secondary ${shelteredOnly ? "active-lime" : ""}`}
-              style={{ padding: "5px 9px", fontSize: 12 }}
+              style={{ padding: "5px 9px", fontSize: 11.5 }}
               onClick={() => onShelteredOnlyChange(!shelteredOnly)}
+              aria-pressed={shelteredOnly}
               title="Multi-storey, basement, or covered car parks"
             >
               <Umbrella size={12} /> Sheltered
@@ -785,6 +816,9 @@ export const ExploreView = memo(function ExploreView({
                           {" "}
                           / {cp.total_lots ?? "—"}
                         </span>
+                      </div>
+                      <div style={{ marginTop: 6 }}>
+                        <AvailabilityMeter ratio={curRate} color={tierColor(curTier)} />
                       </div>
                     </div>
 
