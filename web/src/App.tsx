@@ -37,6 +37,7 @@ import { CompareView } from "./components/CompareView";
 import { InsightsView } from "./components/InsightsView";
 import { SavedView } from "./components/SavedView";
 import { BulkAccessView } from "./components/BulkAccessView";
+import { SHOW_EXTERNAL_FEED_TELEMETRY } from "./featureVisibility";
 import {
   WEIGHT_PRESETS,
   formatSgtHour,
@@ -452,7 +453,7 @@ export default function App() {
               </LayoutGroup>
 
               <div className="pa-rail-footer">
-                {weather && (
+                {SHOW_EXTERNAL_FEED_TELEMETRY && weather && (
                   <div
                     className={`weather-chip num pa-rail-weather ${weather.is_raining ? "raining" : ""}`}
                     title={`NEA Rainfall: ${weather.is_raining ? "Rain" : "Dry"} · ${weather.rainfall_island_mean_mm.toFixed(1)} mm/h (${weather.station_count ?? 0} stations)`}

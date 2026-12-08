@@ -196,7 +196,7 @@ def verify_access_token(
             False,
             {
                 "error": "missing_token",
-                "message": "Akses fitur ini memerlukan login (sesi maksimal 12 jam). Silakan masuk atau daftar terlebih dahulu.",
+                "message": "Silakan masuk atau daftar untuk mengakses fitur ini.",
             },
             401,
         )
@@ -234,7 +234,7 @@ def verify_access_token(
     if exp <= iat or (exp - iat) > SESSION_TTL_SECONDS:
         return (
             False,
-            {"error": "invalid_token", "message": "Durasi token melebihi batas maksimal 12 jam."},
+            {"error": "invalid_token", "message": "Masa berlaku token tidak valid. Silakan login ulang."},
             401,
         )
 
@@ -244,7 +244,7 @@ def verify_access_token(
             False,
             {
                 "error": "token_expired",
-                "message": "Sesi akses 12 jam Anda telah berakhir. Silakan login ulang dengan email & password terdaftar.",
+                "message": "Sesi Anda telah berakhir. Silakan login ulang dengan email & password terdaftar.",
                 "expired_at_utc": datetime.fromtimestamp(exp, tz=timezone.utc).isoformat(),
             },
             401,
@@ -336,14 +336,14 @@ def register_user(
             409,
             {
                 "error": "email_already_registered",
-                "message": "Email ini sudah terdaftar. Silakan langsung login untuk memulai sesi 12 jam baru.",
+                "message": "Email ini sudah terdaftar. Silakan login dengan email tersebut.",
             },
         )
 
     session = issue_session_token(user_doc, now_ts=now_dt.timestamp())
     return 201, {
         "status": "registered",
-        "message": "Pendaftaran berhasil. Sesi akses penuh 12 jam telah aktif.",
+        "message": "Pendaftaran berhasil.",
         **session,
     }
 
@@ -372,7 +372,7 @@ def login_user(
             session = issue_session_token(admin_doc, now_ts=now_ts)
             return 200, {
                 "status": "authenticated",
-                "message": "Login Admin berhasil. Sesi akses MLOps 12 jam telah aktif.",
+                "message": "Login Admin berhasil.",
                 **session,
             }
         return 401, {"error": "invalid_credentials", "message": "Email atau password salah."}
@@ -383,7 +383,7 @@ def login_user(
     session = issue_session_token(user_doc, now_ts=now_ts)
     return 200, {
         "status": "authenticated",
-        "message": "Login berhasil. Sesi akses penuh 12 jam telah aktif.",
+        "message": "Login berhasil.",
         **session,
     }
 

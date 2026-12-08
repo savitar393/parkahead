@@ -875,7 +875,7 @@ export const api = {
     // Local dev fallback when remote Azure Functions does not have /api/auth/register deployed yet
     const accounts = readLocalAccounts();
     if (accounts[email]) {
-      throw new Error("Email ini sudah terdaftar. Silakan langsung login untuk memulai sesi 12 jam baru.");
+      throw new Error("Email ini sudah terdaftar. Silakan login dengan email tersebut.");
     }
     const passwordHash = await sha256Hex(`${email}:${password}`);
     const user: AuthUser = {
@@ -1042,7 +1042,7 @@ export const api = {
   async downloadBulkExport(format: "json" | "csv"): Promise<{ filename: string; count: number }> {
     const session = getStoredAuthSession();
     if (!session) {
-      throw new Error("Sesi 12 jam belum aktif atau sudah habis. Silakan login ulang.");
+      throw new Error("Sesi belum aktif atau sudah berakhir. Silakan login ulang.");
     }
     const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
     const defaultName = `parkahead-bulk-${stamp}.${format}`;
@@ -1063,7 +1063,7 @@ export const api = {
       }
       if (res.status === 401) {
         clearAuthSession();
-        throw new Error("Sesi 12 jam Anda telah berakhir. Silakan login ulang.");
+        throw new Error("Sesi Anda telah berakhir. Silakan login ulang.");
       }
     }
 

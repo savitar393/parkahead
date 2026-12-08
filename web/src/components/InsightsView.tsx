@@ -49,6 +49,7 @@ import {
 } from "./MotionPrimitives";
 import { SystemHealthPanel } from "./SystemHealthPanel";
 import { UrbanPlannerPanel } from "./UrbanPlannerPanel";
+import { isVisibleMonitoringText, SHOW_EXTERNAL_FEED_TELEMETRY, SHOW_URBAN_PLANNER } from "../featureVisibility";
 
 interface Props {
   summary: SummaryResponse | null;
@@ -197,20 +198,20 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
     return () => ctrl.abort();
   }, [loadTelemetry, loadUsers]);
 
-  const subsystemChecks = useMemo(
+  const visibleChecks = useMemo(
     () =>
       buildSubsystemChecks({
         health,
         summary,
         modelHealth,
         traffic,
-      }),
+      }).filter(({ id }) => SHOW_EXTERNAL_FEED_TELEMETRY || (id !== "nea-weather" && id !== "lta-traffic")),
     [health, summary, modelHealth, traffic]
   );
 
   const overallHealth = useMemo(
-    () => computeOverallHealth(subsystemChecks),
-    [subsystemChecks]
+    () => computeOverallHealth(visibleChecks),
+    [visibleChecks]
   );
 
   const gold = summary?.gold_analytics;
@@ -298,12 +299,14 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
     const raw = m?.feature_importance_gain_pct;
     if (!raw) return [];
     return Object.entries(raw)
+      .filter(([feature]) => isVisibleMonitoringText(feature))
       .map(([feature, pct]) => ({ feature, pct: Number(pct) }))
       .sort((a, b) => b.pct - a.pct)
       .slice(0, 6);
   }, [m?.feature_importance_gain_pct]);
 
-  const psiEntries = Object.entries(d?.input_drift?.psi_by_feature ?? {});
+  const psiEntries = Object.entries(d?.input_drift?.psi_by_feature ?? {})
+    .filter(([feature]) => isVisibleMonitoringText(feature));
   const singleHourPsi = d?.input_drift?.single_hour_psi_by_feature ?? {};
   const standardUserCount = Math.max(
     0,
@@ -320,7 +323,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
             <div>
               <h1 style={{ fontSize: 22, fontWeight: 800 }}>Insights &amp; Operations</h1>
               <p style={{ color: "var(--text-muted)", fontSize: 13, margin: "3px 0 0" }}>
-                System health, MLOps drift controls, historical demand, urban analytics, and access.
+                System health, MLOps drift controls, historical demand,{SHOW_URBAN_PLANNER && " urban analytics,"} and access.
               </p>
             </div>
 
@@ -346,7 +349,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                 className="btn-secondary"
                 onClick={() => void handleRefreshAll()}
                 disabled={loadingTelemetry || loadingUsers}
-                title="Refresh telemetry, model metrics, urban analytics, and users"
+                title="Refresh monitoring data and users"
                 aria-label="Refresh telemetry"
                 style={{ padding: "6px 10px", fontSize: 12 }}
               >
@@ -394,16 +397,18 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                 <BarChart3 size={13} />
                 Historical
               </SlidingSegmentButton>
-              <SlidingSegmentButton
-                slideKey="urban"
-                role="tab"
-                aria-selected={subTab === "urban"}
-                className={`seg-btn ${subTab === "urban" ? "active-now" : ""}`}
-                onClick={() => switchSubTab("urban")}
-              >
-                <Building2 size={13} />
-                Urban Planner
-              </SlidingSegmentButton>
+              {SHOW_URBAN_PLANNER && (
+                <SlidingSegmentButton
+                  slideKey="urban"
+                  role="tab"
+                  aria-selected={subTab === "urban"}
+                  className={`seg-btn ${subTab === "urban" ? "active-now" : ""}`}
+                  onClick={() => switchSubTab("urban")}
+                >
+                  <Building2 size={13} />
+                  Urban Planner
+                </SlidingSegmentButton>
+              )}
               <SlidingSegmentButton
                 slideKey="users"
                 role="tab"
@@ -438,7 +443,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                 summary={summary}
                 modelHealth={modelHealth}
                 traffic={traffic}
-                checks={subsystemChecks}
+                checks={visibleChecks}
                 overall={overallHealth}
                 onRefreshAll={handleRefreshAll}
                 onOpenCarpark={onOpenCarpark}
@@ -451,7 +456,6 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                     <div className="kpi-value num">
                       <AnimatedNumber value={usersData?.total_users ?? 0} />
                     </div>
-                    <div className="kpi-sub">12-hour HMAC signed sessions</div>
                   </div>
                   <div className="kpi-box">
                     <div className="kpi-label">Admin Operators</div>
@@ -521,7 +525,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                   </div>
                 </section>
               </>
-            ) : subTab === "urban" ? (
+            ) : SHOW_URBAN_PLANNER && subTab === "urban" ? (
               <UrbanPlannerPanel onOpenCarpark={onOpenCarpark} refreshToken={refreshToken} />
             ) : subTab === "historical" ? (
               <>
@@ -840,7 +844,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                           <>
                             <span>·</span>
                             <span>
-                              HDB + NEA ({m.enrichment_sources.nea_rainfall_hours_loaded.toLocaleString()}h) + MOM Holidays
+                              HDB{SHOW_EXTERNAL_FEED_TELEMETRY && ` + NEA (${m.enrichment_sources.nea_rainfall_hours_loaded.toLocaleString()}h)`} + MOM Holidays
                             </span>
                           </>
                         ) : null}
@@ -857,7 +861,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                     </span>
                   </div>
 
-                  {d?.decision_summary && (
+                  {d?.decision_summary && isVisibleMonitoringText(d.decision_summary) && (
                     <div
                       style={{
                         marginTop: 10,
@@ -953,7 +957,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                     </div>
                   ) : selectedAux ? (
                     <>
-                      <div className="kpi-grid num" style={{ marginBottom: 14 }}>
+                      <div className="kpi-grid monitoring-kpis num" style={{ marginBottom: 14 }}>
                         <div className="kpi-box">
                           <div className="kpi-label">Dynamic Cohort</div>
                           <div className="kpi-value">{selectedAux.cohort_size}</div>
@@ -980,15 +984,17 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                             Persist. {selectedAux.test_persistence_mae_pp.toFixed(2)} pp
                           </div>
                         </div>
-                        <div className="kpi-box">
-                          <div className="kpi-label">NEA Rain Gain Share</div>
-                          <div className="kpi-value" style={{ color: "var(--historical)" }}>
-                            {selectedAux.rainfall_gain_share_pct.toFixed(2)}%
+                        {SHOW_EXTERNAL_FEED_TELEMETRY && (
+                          <div className="kpi-box">
+                            <div className="kpi-label">NEA Rain Gain Share</div>
+                            <div className="kpi-value" style={{ color: "var(--historical)" }}>
+                              {selectedAux.rainfall_gain_share_pct.toFixed(2)}%
+                            </div>
+                            <div className="kpi-sub">
+                              P10–P90 +1h cov. {selectedAux.coverage_80_test_pct?.["1h"]?.toFixed(1) ?? "-"}%
+                            </div>
                           </div>
-                          <div className="kpi-sub">
-                            P10–P90 +1h cov. {selectedAux.coverage_80_test_pct?.["1h"]?.toFixed(1) ?? "-"}%
-                          </div>
-                        </div>
+                        )}
                       </div>
                       <div className="table-scroll">
                         <table className="data-table num">
@@ -1214,8 +1220,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                     <div>
                       <strong style={{ color: "var(--text)" }}>Cross-Domain Data Sources</strong>
                       <p style={{ margin: "6px 0 0" }}>
-                        HDB Carpark Availability &amp; Catalog, NEA 5-minute rainfall (
-                        <code>data.gov.sg</code>), and official MOM Singapore public holidays. Polled
+                        HDB Carpark Availability &amp; Catalog{SHOW_EXTERNAL_FEED_TELEMETRY && <>, NEA 5-minute rainfall (<code>data.gov.sg</code>),</>} and official MOM Singapore public holidays. Polled
                         every 5 min into ADLS Gen2 with zero-Spark incremental Parquet compaction.
                       </p>
                     </div>

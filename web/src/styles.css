@@ -1993,6 +1993,10 @@ a:focus-visible {
   gap: 12px;
 }
 
+.monitoring-kpis {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+}
+
 .kpi-box {
   background: var(--bg);
   border: 1px solid var(--border);
@@ -3124,7 +3128,7 @@ a:focus-visible {
 
 .auth-footer {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 12px;

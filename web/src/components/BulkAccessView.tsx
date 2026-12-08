@@ -148,7 +148,7 @@ export function BulkAccessView({
             <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 14, alignItems: "center" }}>
               <div>
                 <div className="pill pill-high" style={{ marginBottom: 8 }}>
-                  <ShieldCheck size={13} /> 12-hour session active
+                  <ShieldCheck size={13} /> Signed in
                 </div>
                 <h1 style={{ fontSize: 21, fontWeight: 800 }}>{session.user.name}</h1>
                 <p style={{ margin: "3px 0 0", fontSize: 13, color: "var(--text-muted)" }}>
@@ -298,7 +298,7 @@ export function BulkAccessView({
                 transition={SPRING_POP}
               >
                 <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
-                <span>Your 12-hour session expired. Sign in again with your registered email.</span>
+                <span>Your session expired. Sign in again with your registered email.</span>
               </motion.div>
             )}
           </AnimatePresence>
@@ -484,9 +484,8 @@ export function BulkAccessView({
           </motion.form>
           </AnimatePresence>
 
-          <div className="auth-footer">
-            <span>12-hour session · Free access</span>
-            {onBackToMap && (
+          {onBackToMap && (
+            <div className="auth-footer">
               <button
                 type="button"
                 className="btn-ghost"
@@ -495,8 +494,8 @@ export function BulkAccessView({
               >
                 <ArrowLeft size={13} /> Back to live map
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </motion.div>
       </section>
     </div>

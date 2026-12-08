@@ -39,6 +39,7 @@ import {
   type SubsystemCheck,
 } from "../utils/systemHealth";
 import { AnimatedNumber } from "./MotionPrimitives";
+import { SHOW_EXTERNAL_FEED_TELEMETRY } from "../featureVisibility";
 
 interface Props {
   health: HealthResponse | null;
@@ -201,8 +202,7 @@ export function SystemHealthPanel({
         </div>
       )}
 
-      {/* Top 4-KPI Operational Summary (2x2 on mobile) */}
-      <div className="kpi-grid">
+      <div className="kpi-grid monitoring-kpis">
         <div className="kpi-box">
           <div className="kpi-label" style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <Server size={13} color="var(--avail-high)" /> SLA Health
@@ -252,34 +252,36 @@ export function SystemHealthPanel({
           </div>
         </div>
 
-        <div className="kpi-box">
-          <div className="kpi-label" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            {weather?.is_raining ? (
-              <CloudRain size={13} color="var(--historical)" />
-            ) : (
-              <Sun size={13} color="var(--avail-mod)" />
-            )}{" "}
-            External Feeds
+        {SHOW_EXTERNAL_FEED_TELEMETRY && (
+          <div className="kpi-box">
+            <div className="kpi-label" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              {weather?.is_raining ? (
+                <CloudRain size={13} color="var(--historical)" />
+              ) : (
+                <Sun size={13} color="var(--avail-mod)" />
+              )}{" "}
+              External Feeds
+            </div>
+            <div className="kpi-value num">
+              {traffic?.lta_enabled && traffic.sampled_links > 0 ? (
+                <>
+                  <AnimatedNumber value={traffic.sampled_links} />{" "}
+                  <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text-muted)" }}>
+                    links
+                  </span>
+                </>
+              ) : weather ? (
+                `${weather.rainfall_island_mean_mm.toFixed(1)} mm/h`
+              ) : (
+                "-"
+              )}
+            </div>
+            <div className="kpi-sub num">
+              NEA {weather ? `${weather.station_count ?? 0} stn` : "-"} · LTA{" "}
+              {traffic?.lta_enabled ? `${traffic.incidents_count} inc.` : "standby"}
+            </div>
           </div>
-          <div className="kpi-value num">
-            {traffic?.lta_enabled && traffic.sampled_links > 0 ? (
-              <>
-                <AnimatedNumber value={traffic.sampled_links} />{" "}
-                <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text-muted)" }}>
-                  links
-                </span>
-              </>
-            ) : weather ? (
-              `${weather.rainfall_island_mean_mm.toFixed(1)} mm/h`
-            ) : (
-              "-"
-            )}
-          </div>
-          <div className="kpi-sub num">
-            NEA {weather ? `${weather.station_count ?? 0} stn` : "-"} · LTA{" "}
-            {traffic?.lta_enabled ? `${traffic.incidents_count} inc.` : "standby"}
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Azure Subsystem Health & SLA Matrix + Inline Operator Controls */}
