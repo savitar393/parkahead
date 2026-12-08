@@ -629,6 +629,7 @@ export default function App() {
               summary={summary}
               modelHealth={modelHealth}
               onOpenCarpark={handleOpenCarpark}
+              onRefreshCore={fetchCore}
             />
           )}
 

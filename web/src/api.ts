@@ -473,19 +473,40 @@ export interface AdminUsersResponse {
 
 export interface HealthResponse {
   status: string;
+  server_time_utc?: string;
   checked_at_utc?: string;
+  live_data?: {
+    available: boolean;
+    source_time_utc: string | null;
+    age_seconds: number | null;
+    carparks_observed: number;
+  } | null;
   source_time_utc?: string | null;
   freshness_age_seconds?: number | null;
   carparks_observed?: number;
   forecast?: {
+    available?: boolean;
+    input_slot_sgt?: string | null;
     issued_at_utc?: string | null;
     target_slot_sgt?: string | null;
     is_expired?: boolean | null;
     model_version?: string | null;
     model_type?: string | null;
+    scored_count?: number | null;
     scored_carparks?: number | null;
+    supported_horizons_hours?: number[];
+    has_confidence_bands?: boolean;
   } | null;
   weather?: WeatherSnapshot | null;
+  active_model?: {
+    model_version?: string;
+    model_type?: string;
+    model_format?: string;
+    feature_count?: number;
+    supported_horizons_hours?: number[];
+    has_confidence_bands?: boolean;
+    error?: string;
+  } | null;
 }
 
 export interface AuthSession {
