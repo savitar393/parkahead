@@ -966,7 +966,7 @@ export const api = {
       throw new Error("Akses khusus Admin MLOps.");
     }
     if (session.mode !== "local_dev") {
-      return getJson<AdminUsersResponse>("/admin/users");
+      return getJson<AdminUsersResponse>("/console/users");
     }
     const accounts = readLocalAccounts();
     const map: Record<string, AdminUserEntry> = {
@@ -1005,7 +1005,7 @@ export const api = {
       throw new Error("Akses khusus Admin MLOps.");
     }
     if (session.mode !== "local_dev") {
-      const res = await fetch(`${API_BASE}/admin/ops/infer-batch`, {
+      const res = await fetch(`${API_BASE}/console/ops/infer-batch`, {
         method: "POST",
         headers: { Authorization: `Bearer ${session.token}` },
       });
@@ -1025,7 +1025,7 @@ export const api = {
       throw new Error("Akses khusus Admin MLOps.");
     }
     if (session.mode !== "local_dev") {
-      const res = await fetch(`${API_BASE}/admin/ops/evaluate-drift`, {
+      const res = await fetch(`${API_BASE}/console/ops/evaluate-drift`, {
         method: "POST",
         headers: { Authorization: `Bearer ${session.token}` },
       });

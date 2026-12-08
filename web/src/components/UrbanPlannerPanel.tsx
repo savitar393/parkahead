@@ -876,28 +876,31 @@ export function UrbanPlannerPanel({ onOpenCarpark, refreshToken = 0 }: Props) {
             )}
           </section>
 
-          {/* Collapsible IoT Sensor Maintenance CSV Export (No Nested Scrollbar) */}
+          {/* Collapsible IoT Sensor Maintenance CSV Export (Accessible Summary, No Nested Scrollbar) */}
           <details className="pa-accordion">
             <summary>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                 <Wrench size={15} color="#FBBF24" /> HDB IoT Sensor Maintenance Queue ({data.iot_maintenance_queue.length})
               </span>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  style={{ padding: "4px 9px", fontSize: 11.5 }}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    handleExportMaintenanceCsv();
-                  }}
-                  disabled={data.iot_maintenance_queue.length === 0}
-                >
-                  <Download size={12} /> Export CSV
-                </button>
-                <ChevronDown size={15} color="var(--text-muted)" />
+              <span className="muted-meta-inline" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                Expand &amp; CSV export <ChevronDown size={15} color="var(--text-muted)" />
               </span>
             </summary>
+
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                Carparks reporting constant-full or constant-empty occupancy across the rolling 72h window.
+              </span>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ padding: "5px 10px", fontSize: 12 }}
+                onClick={handleExportMaintenanceCsv}
+                disabled={data.iot_maintenance_queue.length === 0}
+              >
+                <Download size={12} /> Export Maintenance CSV ({data.iot_maintenance_queue.length})
+              </button>
+            </div>
 
             <div className="table-scroll">
               <table className="data-table num">

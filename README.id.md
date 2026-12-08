@@ -151,8 +151,8 @@ Endpoint baca mengembalikan header `ETag` lemah dan mendukung permintaan kondisi
 | `GET` | `/traffic` | User (Token 12 jam) | Ringkasan kemacetan live LTA `v4/TrafficSpeedBands`, poliline ruas padat, `TrafficIncidents`, dan kepadatan taksi |
 | `GET` | `/urban-analytics` | User (Token 12 jam) | Hotspot pencarian parkir, lokasi EV charger, audit kapasitas lahan, relaksasi tarif, KPI armada, dan antrean perawatan sensor IoT |
 | `GET` | `/bulk/export` | User (Token 12 jam) | Ekspor data parkir dan prediksi seluruh Singapura (`?format=json` atau `?format=csv`) |
-| `GET` | `/admin/users` | Admin (RBAC) | Daftar akun terdaftar tanpa *password hash* |
-| `POST` | `/admin/ops/infer-batch`, `/admin/ops/evaluate-drift` | Admin (RBAC) | Pemicu inferensi batch atau evaluasi drift dari panel admin |
+| `GET` | `/console/users` | Admin (RBAC) | Daftar akun terdaftar tanpa *password hash* |
+| `POST` | `/console/ops/infer-batch`, `/console/ops/evaluate-drift` | Admin (RBAC) | Pemicu inferensi batch atau evaluasi drift dari panel admin |
 | `POST` | `/ops/infer-batch`, `/ops/evaluate-drift` | Function Key | Pemicu terorkestrasi oleh layanan Azure untuk inferensi per jam dan evaluasi drift harian |
 | `POST` | `/telegram/webhook` | Webhook Secret | Webhook bot Telegram untuk perintah `/start` dan `/park <landmark/area> [sheltered] [1h\|2h\|3h] [cheap]` |
 

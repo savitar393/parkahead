@@ -1039,6 +1039,8 @@ a:focus-visible {
 }
 
 .pa-card {
+  min-width: 0;
+  max-width: 100%;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -1970,6 +1972,11 @@ a:focus-visible {
   gap: 16px;
 }
 
+.two-col > *,
+.three-col > * {
+  min-width: 0;
+}
+
 .three-col {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -2178,6 +2185,8 @@ a:focus-visible {
 }
 
 .pa-accordion {
+  min-width: 0;
+  max-width: 100%;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);

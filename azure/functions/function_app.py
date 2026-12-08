@@ -381,7 +381,7 @@ def http_bulk_export(req: func.HttpRequest) -> func.HttpResponse:
     return func.HttpResponse(body=raw, status_code=200, headers=headers)
 
 
-@app.route(route="admin/users", methods=["GET", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="console/users", methods=["GET", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
 def http_admin_users(req: func.HttpRequest) -> func.HttpResponse:
     if req.method == "OPTIONS":
         return func.HttpResponse(status_code=204, headers=_cors_headers())
@@ -398,7 +398,7 @@ def http_admin_users(req: func.HttpRequest) -> func.HttpResponse:
     )
 
 
-@app.route(route="admin/ops/infer-batch", methods=["POST", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="console/ops/infer-batch", methods=["POST", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
 def http_admin_infer_batch(req: func.HttpRequest) -> func.HttpResponse:
     if req.method == "OPTIONS":
         return func.HttpResponse(status_code=204, headers=_cors_headers())
@@ -415,7 +415,7 @@ def http_admin_infer_batch(req: func.HttpRequest) -> func.HttpResponse:
         return _json_response({"error": "inference_failed", "detail": str(exc)}, status_code=500, cache_max_age=0)
 
 
-@app.route(route="admin/ops/evaluate-drift", methods=["POST", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="console/ops/evaluate-drift", methods=["POST", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
 def http_admin_evaluate_drift(req: func.HttpRequest) -> func.HttpResponse:
     if req.method == "OPTIONS":
         return func.HttpResponse(status_code=204, headers=_cors_headers())

@@ -151,8 +151,8 @@ Read endpoints return weak HTTP `ETag` headers and support conditional requests 
 | `GET` | `/traffic` | User (12-hour token) | Live LTA `v4/TrafficSpeedBands` congestion summary, road segments, `TrafficIncidents`, and taxi density |
 | `GET` | `/urban-analytics` | User (12-hour token) | Cruising hotspots, EV charger siting, land capacity audit, surge-pricing relief pairs, commercial fleet KPIs, and IoT maintenance queue |
 | `GET` | `/bulk/export` | User (12-hour token) | Full-island car park and forecast export (`?format=json` or `?format=csv`) |
-| `GET` | `/admin/users` | Admin (RBAC) | Sanitized directory of registered accounts (excludes password hashes) |
-| `POST` | `/admin/ops/infer-batch`, `/admin/ops/evaluate-drift` | Admin (RBAC) | Trigger multi-vehicle batch scoring or drift checks from the admin panel |
+| `GET` | `/console/users` | Admin (RBAC) | Sanitized directory of registered accounts (excludes password hashes) |
+| `POST` | `/console/ops/infer-batch`, `/console/ops/evaluate-drift` | Admin (RBAC) | Trigger multi-vehicle batch scoring or drift checks from the admin panel |
 | `POST` | `/ops/infer-batch`, `/ops/evaluate-drift` | Function Key | Orchestrated triggers called by Azure services for hourly scoring and daily drift checks |
 | `POST` | `/telegram/webhook` | Webhook Secret | Telegram bot webhook supporting `/start` and `/park <landmark/area> [sheltered] [1h\|2h\|3h] [cheap]` |
 
