@@ -1946,6 +1946,10 @@ a:focus-visible {
   gap: 14px;
 }
 
+.detail-save-labels {
+  flex-shrink: 0;
+}
+
 .detail-section {
   background: var(--bg);
   border: 1px solid var(--border);

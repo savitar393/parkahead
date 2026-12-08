@@ -736,6 +736,7 @@ export const ExploreView = memo(function ExploreView({
                   className={`park-card ${selectedId === cp.carpark_number ? "selected" : ""}`}
                   onClick={() => onSelectId(cp.carpark_number)}
                   onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
                       onSelectId(cp.carpark_number);

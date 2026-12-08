@@ -347,6 +347,7 @@ export function CarparkDetail({
         <button
           type="button"
           className={`btn-secondary ${isSaved ? "active-lime" : ""}`}
+          aria-expanded={isSaved ? undefined : tagMenuOpen}
           onClick={() => (isSaved ? onSaveWithTag() : setTagMenuOpen((v) => !v))}
         >
           <Bookmark size={14} fill={isSaved ? "#BEF264" : "none"} />{" "}
@@ -391,7 +392,7 @@ export function CarparkDetail({
         )
       )}
 
-      <SpringCollapse open={tagMenuOpen && !isSaved}>
+      <SpringCollapse open={tagMenuOpen && !isSaved} className="detail-save-labels">
         <div
           style={{
             background: "var(--bg)",
