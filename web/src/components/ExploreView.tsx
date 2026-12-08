@@ -25,9 +25,17 @@ import type {
   VehicleLotType,
   WeatherSnapshot,
 } from "../api";
+import { AnimatePresence, motion } from "framer-motion";
 import { CarparkMap } from "./CarparkMap";
 import { CarparkDetail } from "./CarparkDetail";
-import { AnimatedNumber, AvailabilityMeter, SlidingSegmentGroup } from "./MotionPrimitives";
+import {
+  AnimatedNumber,
+  AvailabilityMeter,
+  SPRING_PANEL,
+  SlidingSegmentButton,
+  SlidingSegmentGroup,
+  SpringCollapse,
+} from "./MotionPrimitives";
 import {
   POPULAR_AREAS,
   WEIGHT_PRESETS,
@@ -343,63 +351,72 @@ export const ExploreView = memo(function ExploreView({
             onSelect={onSelectId}
           />
 
-          {guestSelected && (
-            <div className="guest-preview-card">
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-                    <strong className="num" style={{ fontSize: 15 }}>{guestSelected.carpark_number}</strong>
-                    {guestSelected.car_park_type && (
-                      <span className="pill" style={{ fontSize: 10.5, padding: "2px 7px" }}>
-                        {formatFacilityLabel(guestSelected.car_park_type)}
-                      </span>
-                    )}
+          <AnimatePresence>
+            {guestSelected && (
+              <motion.div
+                layout
+                className="guest-preview-card"
+                initial={{ opacity: 0, y: 20, scale: 0.94 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 16, scale: 0.94 }}
+                transition={SPRING_PANEL}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                      <strong className="num" style={{ fontSize: 15 }}>{guestSelected.carpark_number}</strong>
+                      {guestSelected.car_park_type && (
+                        <span className="pill" style={{ fontSize: 10.5, padding: "2px 7px" }}>
+                          {formatFacilityLabel(guestSelected.car_park_type)}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 3 }}>
+                      {guestSelected.address || "HDB Car Park"}
+                    </div>
                   </div>
-                  <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 3 }}>
-                    {guestSelected.address || "HDB Car Park"}
-                  </div>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    style={{ padding: 4 }}
+                    onClick={() => onSelectId(null)}
+                    aria-label="Close preview"
+                  >
+                    <X size={14} />
+                  </button>
                 </div>
+
+                <div className="num" style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 11, fontSize: 13 }}>
+                  <span
+                    className="pa-dot"
+                    style={{ width: 9, height: 9, background: guestTier ? tierColor(guestTier) : "var(--unavailable)" }}
+                  />
+                  <span style={{ color: "var(--text-muted)" }}>Available now:</span>
+                  <strong style={{ color: guestTier ? tierColor(guestTier) : "var(--text)" }}>
+                    <AnimatedNumber value={guestSelected.lots_available} />
+                  </strong>
+                  <span style={{ color: "var(--text-subtle)" }}>/ {guestSelected.total_lots ?? "—"}</span>
+                </div>
+
+                <div style={{ marginTop: 8 }}>
+                  <AvailabilityMeter
+                    ratio={guestRate}
+                    color={guestTier ? tierColor(guestTier) : "var(--unavailable)"}
+                    label="Current availability"
+                  />
+                </div>
+
                 <button
                   type="button"
-                  className="btn-ghost"
-                  style={{ padding: 4 }}
-                  onClick={() => onSelectId(null)}
-                  aria-label="Close preview"
+                  className="btn-primary"
+                  onClick={() => onRequestAuth?.("register", `${guestSelected.carpark_number} AI Forecast`)}
+                  style={{ width: "100%", marginTop: 12, padding: "9px 12px", fontSize: 12.5 }}
                 >
-                  <X size={14} />
+                  <Lock size={13} /> Unlock +1h–+3h forecast &amp; fees
                 </button>
-              </div>
-
-              <div className="num" style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 11, fontSize: 13 }}>
-                <span
-                  className="pa-dot"
-                  style={{ width: 9, height: 9, background: guestTier ? tierColor(guestTier) : "var(--unavailable)" }}
-                />
-                <span style={{ color: "var(--text-muted)" }}>Available now:</span>
-                <strong style={{ color: guestTier ? tierColor(guestTier) : "var(--text)" }}>
-                  <AnimatedNumber value={guestSelected.lots_available} />
-                </strong>
-                <span style={{ color: "var(--text-subtle)" }}>/ {guestSelected.total_lots ?? "—"}</span>
-              </div>
-
-              <div style={{ marginTop: 8 }}>
-                <AvailabilityMeter
-                  ratio={guestRate}
-                  color={guestTier ? tierColor(guestTier) : "var(--unavailable)"}
-                  label="Current availability"
-                />
-              </div>
-
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => onRequestAuth?.("register", `${guestSelected.carpark_number} AI Forecast`)}
-                style={{ width: "100%", marginTop: 12, padding: "9px 12px", fontSize: 12.5 }}
-              >
-                <Lock size={13} /> Unlock +1h–+3h forecast &amp; fees
-              </button>
-            </div>
-          )}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
     );
@@ -463,36 +480,32 @@ export const ExploreView = memo(function ExploreView({
             className="vehicle-row"
             role="group"
             aria-label="Vehicle lot type"
-            depsKey={`${vehicleCounts.Y}-${vehicleCounts.H}`}
           >
-            <button
-              type="button"
-              data-slide-key="C"
+            <SlidingSegmentButton
+              slideKey="C"
               className={`vehicle-pill ${vehicle === "C" ? "active" : ""}`}
               onClick={() => setVehicle("C")}
             >
               <Car size={12} /> Car (C)
-            </button>
-            <button
-              type="button"
-              data-slide-key="Y"
+            </SlidingSegmentButton>
+            <SlidingSegmentButton
+              slideKey="Y"
               className={`vehicle-pill ${vehicle === "Y" ? "active" : ""}`}
               onClick={() => setVehicle("Y")}
               title="HDB motorcycle lots (live availability)"
             >
               <Bike size={12} /> Bike (Y)
               {vehicleCounts.Y > 0 && <span className="num">· {vehicleCounts.Y}</span>}
-            </button>
-            <button
-              type="button"
-              data-slide-key="H"
+            </SlidingSegmentButton>
+            <SlidingSegmentButton
+              slideKey="H"
               className={`vehicle-pill ${vehicle === "H" ? "active" : ""}`}
               onClick={() => setVehicle("H")}
               title="HDB heavy vehicle lots (live availability)"
             >
               <Truck size={12} /> Heavy (H)
               {vehicleCounts.H > 0 && <span className="num">· {vehicleCounts.H}</span>}
-            </button>
+            </SlidingSegmentButton>
           </SlidingSegmentGroup>
 
           <div className="preset-row" style={{ alignItems: "center" }}>
@@ -503,39 +516,35 @@ export const ExploreView = memo(function ExploreView({
               role="group"
               aria-label="Ranking preference"
             >
-              <button
-                type="button"
-                data-slide-key="balanced"
+              <SlidingSegmentButton
+                slideKey="balanced"
                 className={`preset-seg-btn ${preset === "balanced" ? "active" : ""}`}
                 onClick={() => handlePreset("balanced")}
               >
                 Balanced
-              </button>
-              <button
-                type="button"
-                data-slide-key="nearest"
+              </SlidingSegmentButton>
+              <SlidingSegmentButton
+                slideKey="nearest"
                 className={`preset-seg-btn ${preset === "nearest" ? "active" : ""}`}
                 onClick={() => handlePreset("nearest")}
               >
                 Nearest
-              </button>
-              <button
-                type="button"
-                data-slide-key="most_available"
+              </SlidingSegmentButton>
+              <SlidingSegmentButton
+                slideKey="most_available"
                 className={`preset-seg-btn ${preset === "most_available" ? "active" : ""}`}
                 onClick={() => handlePreset("most_available")}
               >
                 Most Free
-              </button>
-              <button
-                type="button"
-                data-slide-key="cheapest"
+              </SlidingSegmentButton>
+              <SlidingSegmentButton
+                slideKey="cheapest"
                 className={`preset-seg-btn ${preset === "cheapest" ? "active" : ""}`}
                 onClick={() => handlePreset("cheapest")}
                 title="Prioritize FREE Sun/PH windows and standard S$0.60/30m carparks"
               >
                 <Coins size={11} /> Cheapest
-              </button>
+              </SlidingSegmentButton>
             </SlidingSegmentGroup>
             <button
               type="button"
@@ -549,9 +558,8 @@ export const ExploreView = memo(function ExploreView({
             </button>
           </div>
 
-          <div className={`pa-accordion ${showFilters ? "open" : ""}`} aria-hidden={!showFilters}>
-            <div className="pa-accordion-inner">
-              <div className="filter-drawer" style={{ marginTop: 2 }}>
+          <SpringCollapse open={showFilters}>
+            <div className="filter-drawer" style={{ marginTop: 2 }}>
                 <div className="filter-grid">
                   <div>
                     <label style={{ display: "block", color: "var(--text-muted)", marginBottom: 4 }}>
@@ -690,8 +698,7 @@ export const ExploreView = memo(function ExploreView({
                   )}
                 </div>
               </div>
-            </div>
-          </div>
+          </SpringCollapse>
         </div>
 
         <div ref={resultsList} className="results-list" role="listbox" aria-label="Carpark recommendations">
@@ -924,28 +931,31 @@ export const ExploreView = memo(function ExploreView({
         </div>
       </ParkingResultsSidebar>
 
-      {selectedCarpark && (
-        <CarparkDetail
-          carpark={selectedCarpark}
-          vehicle={vehicle}
-          forecastMeta={forecastMeta}
-          sourceTimeUtc={sourceTimeUtc}
-          weather={weather}
-          anchor={anchor}
-          horizon={horizon}
-          onHorizonChange={onHorizonChange}
-          isSaved={savedSet.has(selectedCarpark.carpark_number)}
-          savedTag={
-            savedPlaces.find((s) => s.carpark_number === selectedCarpark.carpark_number)?.tag ??
-            null
-          }
-          isCompared={compareSet.has(selectedCarpark.carpark_number)}
-          onClose={() => onSelectId(null)}
-          onSelectCarpark={(id) => onSelectId(id)}
-          onSaveWithTag={(tag) => onToggleSave(selectedCarpark.carpark_number, tag)}
-          onToggleCompare={() => onToggleCompare(selectedCarpark.carpark_number)}
-        />
-      )}
+      <AnimatePresence>
+        {selectedCarpark && (
+          <CarparkDetail
+            key="carpark-detail-drawer"
+            carpark={selectedCarpark}
+            vehicle={vehicle}
+            forecastMeta={forecastMeta}
+            sourceTimeUtc={sourceTimeUtc}
+            weather={weather}
+            anchor={anchor}
+            horizon={horizon}
+            onHorizonChange={onHorizonChange}
+            isSaved={savedSet.has(selectedCarpark.carpark_number)}
+            savedTag={
+              savedPlaces.find((s) => s.carpark_number === selectedCarpark.carpark_number)?.tag ??
+              null
+            }
+            isCompared={compareSet.has(selectedCarpark.carpark_number)}
+            onClose={() => onSelectId(null)}
+            onSelectCarpark={(id) => onSelectId(id)}
+            onSaveWithTag={(tag) => onToggleSave(selectedCarpark.carpark_number, tag)}
+            onToggleCompare={() => onToggleCompare(selectedCarpark.carpark_number)}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 });

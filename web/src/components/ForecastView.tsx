@@ -16,7 +16,11 @@ import {
   forecastConfidenceBand,
   formatSgtShort,
 } from "../utils/parking";
-import { AnimatedNumber, SlidingSegmentGroup } from "./MotionPrimitives";
+import {
+  AnimatedNumber,
+  SlidingSegmentButton,
+  SlidingSegmentGroup,
+} from "./MotionPrimitives";
 
 interface Props {
   carparks: CarparkItem[];
@@ -116,18 +120,16 @@ export function ForecastView({
                 className="segmented"
                 role="group"
                 aria-label="Forecast horizon"
-                depsKey={supportedHorizons.join(",")}
               >
                 {supportedHorizons.map((h) => (
-                  <button
+                  <SlidingSegmentButton
                     key={h}
-                    type="button"
-                    data-slide-key={String(h)}
+                    slideKey={String(h)}
                     className={`seg-btn num ${horizon === h ? "active-forecast" : ""}`}
                     onClick={() => onHorizonChange(h)}
                   >
                     +{h}h
-                  </button>
+                  </SlidingSegmentButton>
                 ))}
               </SlidingSegmentGroup>
               <span className="pill pill-forecast num">

@@ -1,6 +1,11 @@
 import { useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { VisitPlan } from "./VisitPlan";
-import { useSlidingIndicator } from "./MotionPrimitives";
+import {
+  SPRING_POP,
+  SlidingSegmentButton,
+  SlidingSegmentGroup,
+} from "./MotionPrimitives";
 import {
   Search,
   MapPin,
@@ -205,7 +210,6 @@ export function HomeView({
 
   const supportedHorizons = (forecastMeta?.supported_horizons_hours ?? [1, 2, 3]) as ForecastHorizon[];
   const activeTimeKey = mode === "now" ? "now" : String(horizon);
-  const timeSlide = useSlidingIndicator<HTMLDivElement>(activeTimeKey, supportedHorizons.join(","));
   const arrivalSlot = (h: ForecastHorizon) => addHoursIso(forecastMeta?.input_slot_sgt, h) ??
     addHoursIso(forecastMeta?.target_slot_sgt, h - 1);
 
@@ -300,72 +304,77 @@ export function HomeView({
             )}
 
             {/* Instant suggestions dropdown inline */}
-            {(suggestions.landmarks.length > 0 ||
-              suggestions.areas.length > 0 ||
-              suggestions.carparks.length > 0) && (
-              <div
-                className="pa-dropdown-enter"
-                style={{
-                  background: "var(--bg)",
-                  border: "1px solid var(--border-strong)",
-                  borderRadius: "var(--radius-md)",
-                  padding: 8,
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 4,
-                }}
-              >
-                {suggestions.landmarks.map((lm) => (
-                  <button
-                    key={`${lm.kind}-${lm.name}`}
-                    type="button"
-                    className="btn-ghost"
-                    style={{ justifyContent: "space-between", width: "100%", padding: "8px 10px" }}
-                    onClick={() => onStartSearch(lm.name, landmarkToAnchor(lm), mode, horizon)}
-                  >
-                    <span style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--text)" }}>
-                      <MapPin size={14} color="#38BDF8" /> {lm.name}
-                    </span>
-                    <span className="pill" style={{ fontSize: 10.5, padding: "2px 7px" }}>
-                      {landmarkKindLabel(lm.kind)}
-                    </span>
-                  </button>
-                ))}
-                {suggestions.areas.map((area) => (
-                  <button
-                    key={area.label}
-                    type="button"
-                    className="btn-ghost"
-                    style={{ justifyContent: "space-between", width: "100%", padding: "8px 10px" }}
-                    onClick={() => onStartSearch(area.label, area, mode, horizon)}
-                  >
-                    <span style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--text)" }}>
-                      <MapPin size={14} color="#BEF264" /> {area.label}
-                    </span>
-                    <span style={{ fontSize: 11, color: "var(--text-muted)" }}>Area</span>
-                  </button>
-                ))}
-                {suggestions.carparks.map((cp) => (
-                  <button
-                    key={cp.carpark_number}
-                    type="button"
-                    className="btn-ghost"
-                    style={{ justifyContent: "space-between", width: "100%", padding: "8px 10px" }}
-                    onClick={() => onOpenCarpark(cp.carpark_number)}
-                  >
-                    <span style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--text)" }}>
-                      <strong className="num">{cp.carpark_number}</strong>
-                      <span style={{ color: "var(--text-muted)", fontSize: 12 }}>
-                        {cp.address ?? "Address unavailable"}
+            <AnimatePresence>
+              {(suggestions.landmarks.length > 0 ||
+                suggestions.areas.length > 0 ||
+                suggestions.carparks.length > 0) && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                  transition={SPRING_POP}
+                  style={{
+                    background: "var(--bg)",
+                    border: "1px solid var(--border-strong)",
+                    borderRadius: "var(--radius-md)",
+                    padding: 8,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 4,
+                  }}
+                >
+                  {suggestions.landmarks.map((lm) => (
+                    <button
+                      key={`${lm.kind}-${lm.name}`}
+                      type="button"
+                      className="btn-ghost"
+                      style={{ justifyContent: "space-between", width: "100%", padding: "8px 10px" }}
+                      onClick={() => onStartSearch(lm.name, landmarkToAnchor(lm), mode, horizon)}
+                    >
+                      <span style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--text)" }}>
+                        <MapPin size={14} color="#38BDF8" /> {lm.name}
                       </span>
-                    </span>
-                    <span className="num" style={{ color: "var(--avail-high)", fontSize: 12 }}>
-                      {cp.lots_available ?? "—"} free
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
+                      <span className="pill" style={{ fontSize: 10.5, padding: "2px 7px" }}>
+                        {landmarkKindLabel(lm.kind)}
+                      </span>
+                    </button>
+                  ))}
+                  {suggestions.areas.map((area) => (
+                    <button
+                      key={area.label}
+                      type="button"
+                      className="btn-ghost"
+                      style={{ justifyContent: "space-between", width: "100%", padding: "8px 10px" }}
+                      onClick={() => onStartSearch(area.label, area, mode, horizon)}
+                    >
+                      <span style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--text)" }}>
+                        <MapPin size={14} color="#BEF264" /> {area.label}
+                      </span>
+                      <span style={{ fontSize: 11, color: "var(--text-muted)" }}>Area</span>
+                    </button>
+                  ))}
+                  {suggestions.carparks.map((cp) => (
+                    <button
+                      key={cp.carpark_number}
+                      type="button"
+                      className="btn-ghost"
+                      style={{ justifyContent: "space-between", width: "100%", padding: "8px 10px" }}
+                      onClick={() => onOpenCarpark(cp.carpark_number)}
+                    >
+                      <span style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--text)" }}>
+                        <strong className="num">{cp.carpark_number}</strong>
+                        <span style={{ color: "var(--text-muted)", fontSize: 12 }}>
+                          {cp.address ?? "Address unavailable"}
+                        </span>
+                      </span>
+                      <span className="num" style={{ color: "var(--avail-high)", fontSize: 12 }}>
+                        {cp.lots_available ?? "—"} free
+                      </span>
+                    </button>
+                  ))}
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* When do you need parking? (Now / +1h / +2h / +3h) */}
             <div>
@@ -379,25 +388,16 @@ export function HomeView({
               >
                 Arrival time
               </div>
-              <div ref={timeSlide.containerRef} className="time-choice-grid pa-slide-group">
-                <span
-                  aria-hidden="true"
-                  className={`pa-time-grid-thumb ${mode === "now" ? "tone-now" : "tone-forecast"} ${
-                    timeSlide.animate ? "is-ready" : ""
-                  } ${timeSlide.rect ? "is-visible" : ""}`}
-                  style={
-                    timeSlide.rect
-                      ? {
-                          width: `${timeSlide.rect.width}px`,
-                          height: `${timeSlide.rect.height}px`,
-                          transform: `translate3d(${timeSlide.rect.x}px, ${timeSlide.rect.y}px, 0)`,
-                        }
-                      : undefined
-                  }
-                />
-                <button
-                  type="button"
-                  data-slide-key="now"
+              <SlidingSegmentGroup
+                activeKey={activeTimeKey}
+                tone={mode === "now" ? "lime-soft" : "violet-soft"}
+                className="time-choice-grid"
+                thumbClassName="pa-fm-time-thumb"
+                role="group"
+                aria-label="Arrival time"
+              >
+                <SlidingSegmentButton
+                  slideKey="now"
                   className={`time-choice-card ${mode === "now" ? "selected-now" : ""}`}
                   aria-pressed={mode === "now"}
                   onClick={() => onModeChange("now")}
@@ -411,16 +411,15 @@ export function HomeView({
                     </div>
                   </div>
                   <Clock size={16} color={mode === "now" ? "#BEF264" : "#94A3B8"} />
-                </button>
+                </SlidingSegmentButton>
 
                 {supportedHorizons.map((h) => {
                   const isSelected = mode === "forecast" && horizon === h;
                   const targetIso = arrivalSlot(h);
                   return (
-                    <button
+                    <SlidingSegmentButton
                       key={h}
-                      type="button"
-                      data-slide-key={String(h)}
+                      slideKey={String(h)}
                       className={`time-choice-card ${isSelected ? "selected-forecast" : ""}`}
                       aria-pressed={isSelected}
                       onClick={() => {
@@ -437,10 +436,10 @@ export function HomeView({
                         </div>
                       </div>
                       <Sparkles size={16} color={isSelected ? "#A78BFA" : "#94A3B8"} />
-                    </button>
+                    </SlidingSegmentButton>
                   );
                 })}
-              </div>
+              </SlidingSegmentGroup>
             </div>
           </form>
 

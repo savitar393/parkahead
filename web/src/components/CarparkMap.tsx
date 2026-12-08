@@ -12,8 +12,13 @@ import {
   vehicleLotView,
   type DestinationAnchor,
 } from "../utils/parking";
+import { AnimatePresence, motion } from "framer-motion";
 import { landmarkKindLabel, landmarkToAnchor, searchLandmarks } from "../utils/landmarks";
-import { SlidingSegmentGroup } from "./MotionPrimitives";
+import {
+  SPRING_POP,
+  SlidingSegmentButton,
+  SlidingSegmentGroup,
+} from "./MotionPrimitives";
 
 interface Props {
   items: CarparkItem[];
@@ -478,49 +483,59 @@ export function CarparkMap({
             )}
           </form>
 
-          {(mapSuggestions.landmarks.length > 0 || mapSuggestions.areas.length > 0) && (
-            <div className="map-search-dropdown" role="listbox" aria-label="Destination suggestions">
-              {mapSuggestions.landmarks.map((lm) => (
-                <button
-                  key={`${lm.kind}-${lm.name}`}
-                  type="button"
-                  className="map-search-item"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    setSearchFocused(false);
-                    onSelectAnchor(landmarkToAnchor(lm), lm.name);
-                  }}
-                >
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                    <MapPin size={12} color="#38BDF8" style={{ flexShrink: 0 }} />
-                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {lm.name}
+          <AnimatePresence>
+            {(mapSuggestions.landmarks.length > 0 || mapSuggestions.areas.length > 0) && (
+              <motion.div
+                className="map-search-dropdown"
+                role="listbox"
+                aria-label="Destination suggestions"
+                initial={{ opacity: 0, y: -6, scale: 0.97 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -6, scale: 0.97 }}
+                transition={SPRING_POP}
+              >
+                {mapSuggestions.landmarks.map((lm) => (
+                  <button
+                    key={`${lm.kind}-${lm.name}`}
+                    type="button"
+                    className="map-search-item"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setSearchFocused(false);
+                      onSelectAnchor(landmarkToAnchor(lm), lm.name);
+                    }}
+                  >
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                      <MapPin size={12} color="#38BDF8" style={{ flexShrink: 0 }} />
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {lm.name}
+                      </span>
                     </span>
-                  </span>
-                  <span className="pill" style={{ fontSize: 10, padding: "1px 6px", flexShrink: 0 }}>
-                    {landmarkKindLabel(lm.kind)}
-                  </span>
-                </button>
-              ))}
-              {mapSuggestions.areas.map((area) => (
-                <button
-                  key={area.label}
-                  type="button"
-                  className="map-search-item"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    setSearchFocused(false);
-                    onSelectAnchor(area, area.label);
-                  }}
-                >
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                    <MapPin size={12} color="#BEF264" /> {area.label}
-                  </span>
-                  <span style={{ fontSize: 10, color: "var(--text-muted)" }}>Area</span>
-                </button>
-              ))}
-            </div>
-          )}
+                    <span className="pill" style={{ fontSize: 10, padding: "1px 6px", flexShrink: 0 }}>
+                      {landmarkKindLabel(lm.kind)}
+                    </span>
+                  </button>
+                ))}
+                {mapSuggestions.areas.map((area) => (
+                  <button
+                    key={area.label}
+                    type="button"
+                    className="map-search-item"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setSearchFocused(false);
+                      onSelectAnchor(area, area.label);
+                    }}
+                  >
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <MapPin size={12} color="#BEF264" /> {area.label}
+                    </span>
+                    <span style={{ fontSize: 10, color: "var(--text-muted)" }}>Area</span>
+                  </button>
+                ))}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
         <div className="map-controls-group">
@@ -532,28 +547,27 @@ export function CarparkMap({
               role="group"
               aria-label="Map layer mode"
             >
-              <button
-                type="button"
-                data-slide-key="markers"
+              <SlidingSegmentButton
+                slideKey="markers"
                 className={`seg-btn ${mapView === "markers" ? "active-now" : ""}`}
                 onClick={() => setMapView("markers")}
               >
                 Markers
-              </button>
-              <button
-                type="button"
-                data-slide-key="heatmap"
+              </SlidingSegmentButton>
+              <SlidingSegmentButton
+                slideKey="heatmap"
                 className={`seg-btn ${mapView === "heatmap" ? "active-forecast" : ""}`}
-                style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
                 onClick={() => setMapView("heatmap")}
                 title="Visualize island-wide parking pressure hotspots"
               >
                 <Flame size={12} /> Heatmap
-              </button>
+              </SlidingSegmentButton>
             </SlidingSegmentGroup>
 
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.95 }}
+              transition={SPRING_POP}
               className={`map-traffic-toggle ${showTraffic ? "active" : ""}`}
               onClick={() => setShowTraffic((v) => !v)}
               aria-pressed={showTraffic}
@@ -561,7 +575,7 @@ export function CarparkMap({
             >
               <Activity size={12} className={trafficLoading ? "spin" : ""} />{" "}
               {trafficLoading ? "LTA..." : "Traffic"}
-            </button>
+            </motion.button>
           </div>
 
           <SlidingSegmentGroup
@@ -570,11 +584,9 @@ export function CarparkMap({
             className="segmented"
             role="group"
             aria-label="Availability time horizon"
-            depsKey={`${hasVehicleForecast}-${supportedHorizons.join(",")}`}
           >
-            <button
-              type="button"
-              data-slide-key="now"
+            <SlidingSegmentButton
+              slideKey="now"
               className={`seg-btn ${effectiveMode === "now" ? "active-now" : ""}`}
               onClick={() => {
                 setIsPlaying(false);
@@ -582,13 +594,12 @@ export function CarparkMap({
               }}
             >
               Now
-            </button>
+            </SlidingSegmentButton>
             {hasVehicleForecast &&
               supportedHorizons.map((h) => (
-                <button
+                <SlidingSegmentButton
                   key={h}
-                  type="button"
-                  data-slide-key={String(h)}
+                  slideKey={String(h)}
                   className={`seg-btn num ${
                     effectiveMode === "forecast" && horizon === h ? "active-forecast" : ""
                   }`}
@@ -599,24 +610,35 @@ export function CarparkMap({
                   }}
                 >
                   +{h}h
-                </button>
+                </SlidingSegmentButton>
               ))}
             {hasVehicleForecast && supportedHorizons.length > 0 && (
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.93 }}
+                transition={SPRING_POP}
                 className={`seg-btn map-play-btn ${isPlaying ? "is-playing" : ""}`}
                 onClick={() => setIsPlaying((p) => !p)}
                 aria-label={isPlaying ? "Pause forecast timeline" : "Animate forecast timeline"}
                 title={isPlaying ? "Pause Now → +3h loop" : "Play Now → +1h → +2h → +3h timeline"}
               >
                 {isPlaying ? <Pause size={12} /> : <Play size={12} />}
-              </button>
+              </motion.button>
             )}
           </SlidingSegmentGroup>
         </div>
       </div>
 
-      <div key={mapView} className="map-legend pa-legend-fade">
+      <div className="map-legend">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={mapView}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            style={{ display: "inline-flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}
+          >
         {mapView === "heatmap" ? (
           <>
             <span className="legend-item">
@@ -663,6 +685,8 @@ export function CarparkMap({
             {trafficData?.incidents_count ?? 0})
           </span>
         )}
+          </motion.div>
+        </AnimatePresence>
       </div>
     </div>
   );

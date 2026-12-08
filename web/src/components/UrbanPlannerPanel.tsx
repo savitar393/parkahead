@@ -25,7 +25,7 @@ import {
 } from "recharts";
 import { api, type UrbanAnalyticsResponse } from "../api";
 import { formatSgtShort } from "../utils/parking";
-import { SlidingSegmentGroup } from "./MotionPrimitives";
+import { SlidingSegmentButton, SlidingSegmentGroup } from "./MotionPrimitives";
 
 interface Props {
   onOpenCarpark: (id: string) => void;
@@ -458,22 +458,20 @@ export function UrbanPlannerPanel({ onOpenCarpark }: Props) {
             role="group"
             aria-label="EV charger type"
           >
-            <button
-              type="button"
-              data-slide-key="overnight"
+            <SlidingSegmentButton
+              slideKey="overnight"
               className={`seg-btn ${evMode === "overnight" ? "active-now" : ""}`}
               onClick={() => setEvMode("overnight")}
             >
               Overnight Slow Chargers
-            </button>
-            <button
-              type="button"
-              data-slide-key="fast"
+            </SlidingSegmentButton>
+            <SlidingSegmentButton
+              slideKey="fast"
               className={`seg-btn ${evMode === "fast" ? "active-forecast" : ""}`}
               onClick={() => setEvMode("fast")}
             >
               Daytime Fast Chargers
-            </button>
+            </SlidingSegmentButton>
           </SlidingSegmentGroup>
         </div>
         <p style={{ color: "var(--text-muted)", fontSize: 12.5, margin: "0 0 12px" }}>
@@ -534,24 +532,21 @@ export function UrbanPlannerPanel({ onOpenCarpark }: Props) {
               className="segmented"
               role="group"
               aria-label="Land capacity audit view"
-              depsKey={`${land.underutilized_count}-${land.chronic_bottleneck_count}`}
             >
-              <button
-                type="button"
-                data-slide-key="underutilized"
+              <SlidingSegmentButton
+                slideKey="underutilized"
                 className={`seg-btn ${auditMode === "underutilized" ? "active-now" : ""}`}
                 onClick={() => setAuditMode("underutilized")}
               >
                 Under-utilized ({land.underutilized_count})
-              </button>
-              <button
-                type="button"
-                data-slide-key="bottlenecks"
+              </SlidingSegmentButton>
+              <SlidingSegmentButton
+                slideKey="bottlenecks"
                 className={`seg-btn ${auditMode === "bottlenecks" ? "active-forecast" : ""}`}
                 onClick={() => setAuditMode("bottlenecks")}
               >
                 Bottlenecks ({land.chronic_bottleneck_count})
-              </button>
+              </SlidingSegmentButton>
             </SlidingSegmentGroup>
           </div>
           <p style={{ color: "var(--text-muted)", fontSize: 12, margin: "0 0 10px" }}>

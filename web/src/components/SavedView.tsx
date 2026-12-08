@@ -1,4 +1,6 @@
 import { useMemo } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { SPRING_PANEL } from "./MotionPrimitives";
 import {
   Bookmark,
   Navigation,
@@ -77,7 +79,8 @@ export function SavedView({
             </button>
           </div>
         ) : (
-          <div className="two-col pa-stagger">
+          <div className="two-col">
+            <AnimatePresence mode="popLayout">
             {savedPlaces.map((sp) => {
               const cp = carparkMap.get(sp.carpark_number);
               const curRate = cp ? currentAvailabilityRate(cp) : null;
@@ -86,7 +89,16 @@ export function SavedView({
               const isCompared = compareSet.has(sp.carpark_number);
 
               return (
-                <div key={sp.carpark_number} className="pa-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <motion.div
+                  key={sp.carpark_number}
+                  layout
+                  initial={{ opacity: 0, y: 12, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.94 }}
+                  transition={SPRING_PANEL}
+                  className="pa-card"
+                  style={{ display: "flex", flexDirection: "column", gap: 12 }}
+                >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
                     <div>
                       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -211,9 +223,10 @@ export function SavedView({
                       <Scale size={13} /> {isCompared ? "Comparing" : "Compare"}
                     </button>
                   </div>
-                </div>
+                </motion.div>
               );
             })}
+            </AnimatePresence>
           </div>
         )}
       </div>

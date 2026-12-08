@@ -59,8 +59,16 @@ import {
   tierLabel,
   type DestinationAnchor,
 } from "../utils/parking";
+import { motion } from "framer-motion";
 import { estimateHdbFee, estimateOvernightHdbFee } from "../utils/fees";
-import { AnimatedNumber, AvailabilityMeter, SlidingSegmentGroup } from "./MotionPrimitives";
+import {
+  AnimatedNumber,
+  AvailabilityMeter,
+  SPRING_PANEL,
+  SlidingSegmentButton,
+  SlidingSegmentGroup,
+  SpringCollapse,
+} from "./MotionPrimitives";
 
 interface Props {
   carpark: CarparkItem;
@@ -257,7 +265,14 @@ export function CarparkDetail({
   }
 
   return (
-    <aside className="detail-drawer" aria-label={`Car park details for ${activeCp.carpark_number}`}>
+    <motion.aside
+      className="detail-drawer"
+      aria-label={`Car park details for ${activeCp.carpark_number}`}
+      initial={{ opacity: 0, x: 28 }}
+      animate={{ opacity: 1, x: 0 }}
+      exit={{ opacity: 0, x: 28 }}
+      transition={SPRING_PANEL}
+    >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
@@ -376,39 +391,36 @@ export function CarparkDetail({
         )
       )}
 
-      <div className={`pa-accordion ${tagMenuOpen && !isSaved ? "open" : ""}`} aria-hidden={!(tagMenuOpen && !isSaved)}>
-        <div className="pa-accordion-inner">
-          <div
-            style={{
-              background: "var(--bg)",
-              border: "1px solid var(--border-strong)",
-              borderRadius: "var(--radius-md)",
-              padding: 10,
-              display: "flex",
-              flexDirection: "column",
-              gap: 8,
-            }}
-          >
-            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Save with label</div>
-            <div className="preset-row">
-              {SAVED_TAGS.map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  className="area-chip"
-                  tabIndex={tagMenuOpen && !isSaved ? 0 : -1}
-                  onClick={() => {
-                    onSaveWithTag(tag);
-                    setTagMenuOpen(false);
-                  }}
-                >
-                  {tag}
-                </button>
-              ))}
-            </div>
+      <SpringCollapse open={tagMenuOpen && !isSaved}>
+        <div
+          style={{
+            background: "var(--bg)",
+            border: "1px solid var(--border-strong)",
+            borderRadius: "var(--radius-md)",
+            padding: 10,
+            display: "flex",
+            flexDirection: "column",
+            gap: 8,
+          }}
+        >
+          <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Save with label</div>
+          <div className="preset-row">
+            {SAVED_TAGS.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                className="area-chip"
+                onClick={() => {
+                  onSaveWithTag(tag);
+                  setTagMenuOpen(false);
+                }}
+              >
+                {tag}
+              </button>
+            ))}
           </div>
         </div>
-      </div>
+      </SpringCollapse>
 
       {/* Confidence Verdict + 1-Tap Smart Backup */}
       {!isStuck && (
@@ -473,15 +485,14 @@ export function CarparkDetail({
               ["overnight", "Overnight"],
             ] as const
           ).map(([val, label]) => (
-            <button
+            <SlidingSegmentButton
               key={val}
-              type="button"
-              data-slide-key={val}
+              slideKey={val}
               className={`fee-seg-btn ${feeStay === val ? "active" : ""}`}
               onClick={() => setFeeStay(val)}
             >
               {label}
-            </button>
+            </SlidingSegmentButton>
           ))}
         </SlidingSegmentGroup>
         <div className="fee-card-top num">
@@ -599,47 +610,47 @@ export function CarparkDetail({
             className="horizon-strip num"
             role="group"
             aria-label="Forecast horizon selector"
-            depsKey={availableHorizons.join(",")}
           >
             {availableHorizons.map((h) => {
               const hf = horizonForecast(activeCp, h)!;
               const d = expectedDeltaFromNow(activeCp, h);
               const b = hf.confidence_band;
               return (
-                <button
+                <SlidingSegmentButton
                   key={h}
-                  type="button"
-                  data-slide-key={String(h)}
+                  slideKey={String(h)}
                   className={`horizon-tile ${horizon === h ? "active" : ""}`}
                   onClick={() => onHorizonChange(h)}
                 >
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, color: "var(--forecast)", fontWeight: 700 }}>
-                    <span>+{h}h</span>
-                    <span style={{ color: "var(--text-muted)", fontWeight: 400 }}>
-                      {hf.target_slot_sgt ? hf.target_slot_sgt.slice(11, 16) : ""}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 15, fontWeight: 800, color: "var(--text)", marginTop: 2 }}>
-                    {hf.estimated_available_lots}
-                    {d !== null && (
-                      <span
-                        style={{
-                          fontSize: 10.5,
-                          fontWeight: 600,
-                          marginLeft: 4,
-                          color: d >= 0 ? "var(--avail-high)" : "var(--avail-low)",
-                        }}
-                      >
-                        {d >= 0 ? `+${d}` : d}
+                  <div style={{ width: "100%" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, color: "var(--forecast)", fontWeight: 700 }}>
+                      <span>+{h}h</span>
+                      <span style={{ color: "var(--text-muted)", fontWeight: 400 }}>
+                        {hf.target_slot_sgt ? hf.target_slot_sgt.slice(11, 16) : ""}
                       </span>
+                    </div>
+                    <div style={{ fontSize: 15, fontWeight: 800, color: "var(--text)", marginTop: 2 }}>
+                      {hf.estimated_available_lots}
+                      {d !== null && (
+                        <span
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: 600,
+                            marginLeft: 4,
+                            color: d >= 0 ? "var(--avail-high)" : "var(--avail-low)",
+                          }}
+                        >
+                          {d >= 0 ? `+${d}` : d}
+                        </span>
+                      )}
+                    </div>
+                    {b && (
+                      <div style={{ fontSize: 10, color: "var(--text-muted)" }}>
+                        {b.available_lots_low}–{b.available_lots_high} lots
+                      </div>
                     )}
                   </div>
-                  {b && (
-                    <div style={{ fontSize: 10, color: "var(--text-muted)" }}>
-                      {b.available_lots_low}–{b.available_lots_high} lots
-                    </div>
-                  )}
-                </button>
+                </SlidingSegmentButton>
               );
             })}
           </SlidingSegmentGroup>
@@ -699,10 +710,12 @@ export function CarparkDetail({
                     </span>
                   </div>
                   <div className="shap-bar-track">
-                    <div
+                    <motion.div
                       className="shap-bar-fill"
+                      initial={{ width: 0 }}
+                      animate={{ width: `${barPct}%` }}
+                      transition={SPRING_PANEL}
                       style={{
-                        width: `${barPct}%`,
                         background: isTighter ? "var(--avail-low)" : "var(--avail-high)",
                       }}
                     />
@@ -726,15 +739,14 @@ export function CarparkDetail({
             aria-label="History window"
           >
             {([12, 24, 48] as const).map((h) => (
-              <button
+              <SlidingSegmentButton
                 key={h}
-                type="button"
-                data-slide-key={String(h)}
+                slideKey={String(h)}
                 className={`mini-seg-btn ${historyHours === h ? "active" : ""}`}
                 onClick={() => setHistoryHours(h)}
               >
                 {h}h
-              </button>
+              </SlidingSegmentButton>
             ))}
           </SlidingSegmentGroup>
         </div>
@@ -972,6 +984,6 @@ export function CarparkDetail({
           </div>
         )}
       </div>
-    </aside>
+    </motion.aside>
   );
 }

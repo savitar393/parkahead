@@ -15,8 +15,9 @@ import {
   Lock,
   LogOut,
 } from "lucide-react";
+import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "framer-motion";
 import { BrandLogo } from "./components/BrandLogo";
-import { useSlidingIndicator } from "./components/MotionPrimitives";
+import { SPRING_HOVER, SPRING_INDICATOR, SPRING_POP } from "./components/MotionPrimitives";
 import {
   api,
   clearAuthSession,
@@ -50,6 +51,8 @@ import {
 
 type PageId = "home" | "explore" | "forecast" | "compare" | "insights" | "saved" | "access";
 
+const PAGE_ORDER: PageId[] = ["home", "explore", "forecast", "compare", "saved", "insights", "access"];
+
 const PAGE_LABELS: Record<PageId, string> = {
   home: "Home",
   explore: "Explore Map",
@@ -69,6 +72,17 @@ export default function App() {
 
   // Guests land on Explore (Map-only classification + "Apa itu ParkAhead?")
   const [page, setPage] = useState<PageId>(() => (getStoredAuthSession() ? "home" : "explore"));
+  const [navDir, setNavDir] = useState<1 | -1>(1);
+  const pageRef = useRef<PageId>(page);
+  const changePage = useCallback((next: PageId) => {
+    const prevIdx = PAGE_ORDER.indexOf(pageRef.current);
+    const nextIdx = PAGE_ORDER.indexOf(next);
+    if (prevIdx !== -1 && nextIdx !== -1 && nextIdx !== prevIdx) {
+      setNavDir(nextIdx > prevIdx ? 1 : -1);
+    }
+    pageRef.current = next;
+    setPage(next);
+  }, []);
   const [hash, setHash] = useState(() => window.location.hash);
   useEffect(() => {
     const changed = () => setHash(window.location.hash);
@@ -161,13 +175,13 @@ export default function App() {
         setSessionExpiredNotice(true);
         setAuthInitialTab("login");
         setMode("now");
-        setPage("access");
+        changePage("access");
       }
     };
     checkExpiry();
     const id = window.setInterval(checkExpiry, 10_000);
     return () => window.clearInterval(id);
-  }, [authSession]);
+  }, [authSession, changePage]);
 
   const navigateTo = useCallback(
     (target: PageId) => {
@@ -175,23 +189,23 @@ export default function App() {
         setPendingPage(target === "access" ? null : target);
         setLockedFeatureLabel(target === "access" ? null : PAGE_LABELS[target]);
         setAuthInitialTab(target === "access" || sessionExpiredNotice ? "login" : "register");
-        setPage("access");
+        changePage("access");
         return;
       }
       if (target === "insights" && authSession?.user.role !== "admin") {
         return;
       }
-      setPage(target);
+      changePage(target);
     },
-    [authSession, sessionExpiredNotice]
+    [authSession, sessionExpiredNotice, changePage]
   );
 
   const handleRequestAuth = useCallback((tab: "login" | "register" = "register", featureLabel?: string) => {
     setAuthInitialTab(tab);
     setLockedFeatureLabel(featureLabel ?? null);
     setPendingPage(null);
-    setPage("access");
-  }, []);
+    changePage("access");
+  }, [changePage]);
 
   const handleAuthenticated = useCallback(
     (nextSession: AuthSession) => {
@@ -206,10 +220,10 @@ export default function App() {
           ? "insights"
           : "explore";
       setPendingPage(null);
-      setPage(dest);
+      changePage(dest);
       void fetchCore();
     },
-    [pendingPage, fetchCore]
+    [pendingPage, fetchCore, changePage]
   );
 
   const handleLogout = useCallback(() => {
@@ -218,8 +232,8 @@ export default function App() {
     setSessionExpiredNotice(false);
     setMode("now");
     setSelectedId(null);
-    setPage("explore");
-  }, []);
+    changePage("explore");
+  }, [changePage]);
 
   const carparks = carparksResp?.items ?? [];
   const forecastMeta = carparksResp?.forecast_meta ?? null;
@@ -252,15 +266,15 @@ export default function App() {
           return next;
         });
       }
-      setPage("explore");
+      changePage("explore");
     },
-    []
+    [changePage]
   );
 
   const handleOpenCarpark = useCallback((id: string) => {
     setSelectedId(id);
-    setPage("explore");
-  }, []);
+    changePage("explore");
+  }, [changePage]);
 
   const handleToggleSave = useCallback((id: string, tag?: string) => {
     setSavedPlaces((prev) => {
@@ -325,26 +339,8 @@ export default function App() {
     ...(isAdmin ? [{ id: "insights" as PageId, label: "Insights", icon: <BarChart3 size={18} /> }] : []),
   ];
 
-  const activeDesktopNavKey = navItems.some((item) => item.id === page) ? page : null;
-  const activeMobileNavKey = mobileNavItems.some((item) => item.id === page) ? page : null;
-  const navDepsKey = `${isAuthenticated}-${isAdmin}-${railCollapsed}-${navItems.length}`;
-  const mobileDepsKey = `${isAuthenticated}-${isAdmin}-${mobileNavItems.length}`;
-
-  const desktopActiveSlide = useSlidingIndicator<HTMLElement>(activeDesktopNavKey, navDepsKey);
-  const desktopHoverSlide = useSlidingIndicator<HTMLElement>(
-    hoveredNavId && hoveredNavId !== activeDesktopNavKey ? hoveredNavId : null,
-    navDepsKey
-  );
-  const mobileActiveSlide = useSlidingIndicator<HTMLElement>(activeMobileNavKey, mobileDepsKey);
-
-  const setDesktopNavRef = useCallback(
-    (node: HTMLElement | null) => {
-      desktopActiveSlide.containerRef.current = node;
-      desktopHoverSlide.containerRef.current = node;
-    },
-    [desktopActiveSlide.containerRef, desktopHoverSlide.containerRef]
-  );
-
+  const stageKey = isAuthenticated ? page : page === "explore" ? "guest-explore" : "guest-auth";
+  const isMapStage = page === "explore";
   const cohortCount = modelHealth?.active_model?.cohort_size;
   const horizonsLabel = (forecastMeta?.supported_horizons_hours ?? [1, 2, 3])
     .map((h) => `+${h}h`)
@@ -355,6 +351,7 @@ export default function App() {
   }
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className={`pa-shell ${page === "explore" ? "explore-active" : ""}`}>
       {/* Desktop Navigation Rail (Shrinkable, fixed border-edge arrow) */}
       <aside className={`pa-rail ${railCollapsed ? "collapsed" : ""}`} aria-label="Primary navigation">
@@ -388,62 +385,71 @@ export default function App() {
                 </div>
               </button>
 
-              <nav
-                ref={setDesktopNavRef}
-                className="pa-nav"
-                onMouseLeave={() => setHoveredNavId(null)}
-              >
-                <span
-                  aria-hidden="true"
-                  className={`pa-nav-hover-pill ${desktopHoverSlide.animate ? "is-ready" : ""} ${
-                    desktopHoverSlide.rect ? "is-visible" : ""
-                  }`}
-                  style={
-                    desktopHoverSlide.rect
-                      ? {
-                          height: `${desktopHoverSlide.rect.height}px`,
-                          transform: `translate3d(0, ${desktopHoverSlide.rect.y}px, 0)`,
-                        }
-                      : undefined
-                  }
-                />
-                <span
-                  aria-hidden="true"
-                  className={`pa-nav-active-pill ${desktopActiveSlide.animate ? "is-ready" : ""} ${
-                    desktopActiveSlide.rect ? "is-visible" : ""
-                  }`}
-                  style={
-                    desktopActiveSlide.rect
-                      ? {
-                          height: `${desktopActiveSlide.rect.height}px`,
-                          transform: `translate3d(0, ${desktopActiveSlide.rect.y}px, 0)`,
-                        }
-                      : undefined
-                  }
-                />
-                {navItems.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    data-slide-key={item.id}
-                    className={`pa-nav-btn ${page === item.id ? "active" : ""}`}
-                    onClick={() => navigateTo(item.id)}
-                    onMouseEnter={() => setHoveredNavId(item.id)}
-                    onFocus={() => setHoveredNavId(item.id)}
-                    onBlur={() => setHoveredNavId(null)}
-                    title={railCollapsed ? item.label : undefined}
-                    aria-label={item.label}
-                    aria-current={page === item.id ? "page" : undefined}
-                  >
-                    <span className="pa-nav-btn-left">
-                      <span className="pa-nav-icon">{item.icon}</span>
-                      <span className="pa-nav-label">{item.label}</span>
-                    </span>
-                    {item.locked && <Lock size={13} className="pa-nav-lock" aria-hidden="true" />}
-                    {!item.locked && item.badge !== undefined && <span className="pa-badge-count num">{item.badge}</span>}
-                  </button>
-                ))}
-              </nav>
+              <LayoutGroup id="pa-desktop-nav">
+                <nav
+                  className="pa-nav"
+                  onMouseLeave={() => setHoveredNavId(null)}
+                >
+                  {navItems.map((item) => {
+                    const isActive = page === item.id;
+                    const isHovered = hoveredNavId === item.id && !isActive;
+                    return (
+                      <motion.button
+                        key={item.id}
+                        type="button"
+                        whileTap={{ scale: 0.98 }}
+                        transition={SPRING_POP}
+                        className={`pa-nav-btn ${isActive ? "active" : ""}`}
+                        onClick={() => navigateTo(item.id)}
+                        onMouseEnter={() => setHoveredNavId(item.id)}
+                        onFocus={() => setHoveredNavId(item.id)}
+                        onBlur={() => setHoveredNavId(null)}
+                        title={railCollapsed ? item.label : undefined}
+                        aria-label={item.label}
+                        aria-current={isActive ? "page" : undefined}
+                      >
+                        <AnimatePresence>
+                          {isHovered && (
+                            <motion.span
+                              layoutId="pa-nav-hover-pill"
+                              aria-hidden="true"
+                              className="pa-fm-nav-hover"
+                              initial={{ opacity: 0 }}
+                              animate={{ opacity: 1 }}
+                              exit={{ opacity: 0 }}
+                              transition={SPRING_HOVER}
+                            />
+                          )}
+                        </AnimatePresence>
+                        {isActive && (
+                          <motion.span
+                            layoutId="pa-nav-active-pill"
+                            aria-hidden="true"
+                            className="pa-fm-nav-active"
+                            transition={SPRING_INDICATOR}
+                          />
+                        )}
+                        <span className="pa-nav-btn-left">
+                          <span className="pa-nav-icon">{item.icon}</span>
+                          <span className="pa-nav-label">{item.label}</span>
+                        </span>
+                        {item.locked && <Lock size={13} className="pa-nav-lock" aria-hidden="true" />}
+                        {!item.locked && item.badge !== undefined && (
+                          <motion.span
+                            key={item.badge}
+                            initial={{ scale: 0.72, opacity: 0.5 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            transition={SPRING_POP}
+                            className="pa-badge-count num"
+                          >
+                            {item.badge}
+                          </motion.span>
+                        )}
+                      </motion.button>
+                    );
+                  })}
+                </nav>
+              </LayoutGroup>
 
               <div className="pa-rail-footer">
                 {weather && (
@@ -530,7 +536,23 @@ export default function App() {
           </div>
         )}
 
-        <div key={isAuthenticated ? page : page === "explore" ? "guest-explore" : "guest-auth"} className="pa-view-stage">
+        <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={stageKey}
+          className="pa-view-stage"
+          initial={isMapStage ? { opacity: 0 } : { opacity: 0, y: navDir * 14, scale: 0.992 }}
+          animate={isMapStage ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+          exit={isMapStage ? { opacity: 0 } : { opacity: 0, y: navDir * -8, scale: 0.995 }}
+          transition={
+            isMapStage
+              ? { duration: 0.18, ease: [0.22, 1, 0.36, 1] }
+              : {
+                  opacity: { duration: 0.16 },
+                  y: { type: "spring", stiffness: 380, damping: 32, mass: 0.8 },
+                  scale: { type: "spring", stiffness: 380, damping: 32, mass: 0.8 },
+                }
+          }
+        >
           {page === "home" && isAuthenticated && (
             <HomeView
               carparks={carparks}
@@ -619,7 +641,7 @@ export default function App() {
               onRemoveSaved={(id) => handleToggleSave(id)}
               onToggleCompare={handleToggleCompare}
               onOpenCarpark={handleOpenCarpark}
-              onGoExplore={() => setPage("explore")}
+              onGoExplore={() => changePage("explore")}
             />
           )}
 
@@ -631,68 +653,78 @@ export default function App() {
               lockedFeatureLabel={lockedFeatureLabel}
               onAuthenticated={handleAuthenticated}
               onLogout={handleLogout}
-              onBackToMap={() => setPage("explore")}
+              onBackToMap={() => changePage("explore")}
             />
           )}
-        </div>
+        </motion.div>
+        </AnimatePresence>
 
         {/* Mobile Floating Compare Button when items queued */}
-        {isAuthenticated && compareIds.length > 0 && page !== "compare" && (
-          <button
-            type="button"
-            className="btn-primary pa-fab"
-            onClick={() => setPage("compare")}
-            style={{
-              position: "fixed",
-              right: 16,
-              bottom: 74,
-              zIndex: 850,
-              boxShadow: "0 8px 24px rgba(0,0,0,0.48)",
-              padding: "9px 14px",
-              fontSize: 12.5,
-            }}
-          >
-            <Scale size={14} /> Compare ({compareIds.length})
-          </button>
-        )}
+        <AnimatePresence>
+          {isAuthenticated && compareIds.length > 0 && page !== "compare" && (
+            <motion.button
+              type="button"
+              className="btn-primary"
+              onClick={() => changePage("compare")}
+              initial={{ opacity: 0, y: 18, scale: 0.86 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 14, scale: 0.86 }}
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.95 }}
+              transition={SPRING_POP}
+              style={{
+                position: "fixed",
+                right: 16,
+                bottom: 74,
+                zIndex: 850,
+                boxShadow: "0 8px 24px rgba(0,0,0,0.48)",
+                padding: "9px 14px",
+                fontSize: 12.5,
+              }}
+            >
+              <Scale size={14} /> Compare ({compareIds.length})
+            </motion.button>
+          )}
+        </AnimatePresence>
       </main>
 
       {/* Mobile Bottom Navigation */}
-      <nav
-        ref={mobileActiveSlide.containerRef}
-        className="pa-mobile-nav"
-        aria-label="Mobile navigation"
-        style={{ gridTemplateColumns: `repeat(${mobileNavItems.length}, 1fr)` }}
-      >
-        <span
-          aria-hidden="true"
-          className={`pa-mobile-indicator ${mobileActiveSlide.animate ? "is-ready" : ""} ${
-            mobileActiveSlide.rect ? "is-visible" : ""
-          }`}
-          style={
-            mobileActiveSlide.rect
-              ? {
-                  width: `${mobileActiveSlide.rect.width}px`,
-                  height: `${mobileActiveSlide.rect.height}px`,
-                  transform: `translate3d(${mobileActiveSlide.rect.x}px, ${mobileActiveSlide.rect.y}px, 0)`,
-                }
-              : undefined
-          }
-        />
-        {mobileNavItems.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            data-slide-key={item.id}
-            className={`pa-mobile-btn ${page === item.id ? "active" : ""}`}
-            onClick={() => navigateTo(item.id)}
-            aria-current={page === item.id ? "page" : undefined}
-          >
-            {item.icon}
-            <span>{item.label}</span>
-          </button>
-        ))}
-      </nav>
+      <LayoutGroup id="pa-mobile-nav">
+        <nav
+          className="pa-mobile-nav"
+          aria-label="Mobile navigation"
+          style={{ gridTemplateColumns: `repeat(${mobileNavItems.length}, 1fr)` }}
+        >
+          {mobileNavItems.map((item) => {
+            const isActive = page === item.id;
+            return (
+              <motion.button
+                key={item.id}
+                type="button"
+                whileTap={{ scale: 0.94 }}
+                transition={SPRING_POP}
+                className={`pa-mobile-btn ${isActive ? "active" : ""}`}
+                onClick={() => navigateTo(item.id)}
+                aria-current={isActive ? "page" : undefined}
+              >
+                {isActive && (
+                  <motion.span
+                    layoutId="pa-mobile-active-pill"
+                    aria-hidden="true"
+                    className="pa-fm-mobile-active"
+                    transition={SPRING_INDICATOR}
+                  />
+                )}
+                <span className="pa-mobile-btn-inner">
+                  {item.icon}
+                  <span>{item.label}</span>
+                </span>
+              </motion.button>
+            );
+          })}
+        </nav>
+      </LayoutGroup>
     </div>
+    </MotionConfig>
   );
 }

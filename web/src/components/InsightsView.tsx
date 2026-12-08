@@ -27,8 +27,13 @@ import {
   Cell,
 } from "recharts";
 import { api, type AdminUsersResponse, type ModelHealthResponse, type SummaryResponse } from "../api";
+import { AnimatePresence, motion } from "framer-motion";
 import { UrbanPlannerPanel } from "./UrbanPlannerPanel";
-import { AnimatedNumber, SlidingSegmentGroup } from "./MotionPrimitives";
+import {
+  AnimatedNumber,
+  SlidingSegmentButton,
+  SlidingSegmentGroup,
+} from "./MotionPrimitives";
 
 interface Props {
   summary: SummaryResponse | null;
@@ -60,8 +65,18 @@ function formatPriorityTier(tier?: string): { label: string; cls: string } {
   }
 }
 
+const INSIGHT_TAB_ORDER = ["historical", "urban", "methodology", "users"] as const;
+type InsightSubTab = (typeof INSIGHT_TAB_ORDER)[number];
+
 export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
-  const [subTab, setSubTab] = useState<"historical" | "urban" | "methodology" | "users">("historical");
+  const [subTab, setSubTab] = useState<InsightSubTab>("historical");
+  const [tabDir, setTabDir] = useState<1 | -1>(1);
+  const switchSubTab = (next: InsightSubTab) => {
+    const prevIdx = INSIGHT_TAB_ORDER.indexOf(subTab);
+    const nextIdx = INSIGHT_TAB_ORDER.indexOf(next);
+    if (nextIdx !== prevIdx) setTabDir(nextIdx > prevIdx ? 1 : -1);
+    setSubTab(next);
+  };
   const [selectedDay, setSelectedDay] = useState(4); // Friday default
   const [selectedHour, setSelectedHour] = useState(18); // 18:00 SGT default
   const [usersData, setUsersData] = useState<AdminUsersResponse | null>(null);
@@ -171,57 +186,63 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
               className="segmented"
               role="tablist"
               aria-label="Insights views"
-              depsKey={String(usersData?.total_users ?? 0)}
             >
-              <button
-                type="button"
+              <SlidingSegmentButton
+                slideKey="historical"
                 role="tab"
-                data-slide-key="historical"
                 aria-selected={subTab === "historical"}
                 className={`seg-btn ${subTab === "historical" ? "active-now" : ""}`}
-                onClick={() => setSubTab("historical")}
+                onClick={() => switchSubTab("historical")}
               >
-                <BarChart3 size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
+                <BarChart3 size={13} />
                 Historical Patterns
-              </button>
-              <button
-                type="button"
+              </SlidingSegmentButton>
+              <SlidingSegmentButton
+                slideKey="urban"
                 role="tab"
-                data-slide-key="urban"
                 aria-selected={subTab === "urban"}
                 className={`seg-btn ${subTab === "urban" ? "active-now" : ""}`}
-                onClick={() => setSubTab("urban")}
+                onClick={() => switchSubTab("urban")}
               >
-                <Building2 size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
+                <Building2 size={13} />
                 Urban Planner &amp; Traffic
-              </button>
-              <button
-                type="button"
+              </SlidingSegmentButton>
+              <SlidingSegmentButton
+                slideKey="methodology"
                 role="tab"
-                data-slide-key="methodology"
                 aria-selected={subTab === "methodology"}
                 className={`seg-btn ${subTab === "methodology" ? "active-forecast" : ""}`}
-                onClick={() => setSubTab("methodology")}
+                onClick={() => switchSubTab("methodology")}
               >
-                <Cpu size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
+                <Cpu size={13} />
                 Model &amp; Drift Health
-              </button>
-              <button
-                type="button"
+              </SlidingSegmentButton>
+              <SlidingSegmentButton
+                slideKey="users"
                 role="tab"
-                data-slide-key="users"
                 aria-selected={subTab === "users"}
                 className={`seg-btn ${subTab === "users" ? "active-now" : ""}`}
-                onClick={() => setSubTab("users")}
+                onClick={() => switchSubTab("users")}
               >
-                <Users size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
+                <Users size={13} />
                 Users ({usersData?.total_users ?? 0})
-              </button>
+              </SlidingSegmentButton>
             </SlidingSegmentGroup>
           </div>
         </section>
 
-        <div key={subTab} className="pa-subview-enter">
+        <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={subTab}
+          className="pa-subview-enter"
+          initial={{ opacity: 0, x: tabDir * 18 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0, x: tabDir * -14 }}
+          transition={{
+            x: { type: "spring", stiffness: 400, damping: 34, mass: 0.8 },
+            opacity: { duration: 0.16 },
+          }}
+        >
         {subTab === "users" ? (
           <section className="pa-card">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 14 }}>
@@ -347,15 +368,14 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
                       aria-label="Day of week"
                     >
                       {DAY_SHORT.map((name, idx) => (
-                        <button
+                        <SlidingSegmentButton
                           key={name}
-                          type="button"
-                          data-slide-key={String(idx)}
+                          slideKey={String(idx)}
                           className={`day-seg-btn ${selectedDay === idx ? "active" : ""}`}
                           onClick={() => setSelectedDay(idx)}
                         >
                           {name}
-                        </button>
+                        </SlidingSegmentButton>
                       ))}
                     </SlidingSegmentGroup>
                   </div>
@@ -1041,7 +1061,8 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark }: Props) {
             </section>
           </>
         )}
-        </div>
+        </motion.div>
+        </AnimatePresence>
       </div>
     </div>
   );

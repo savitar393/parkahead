@@ -1,187 +1,177 @@
 import {
-  useCallback,
+  createContext,
+  useContext,
   useEffect,
-  useLayoutEffect,
+  useId,
   useRef,
   useState,
   type CSSProperties,
   type ReactNode,
 } from "react";
+import {
+  AnimatePresence,
+  LayoutGroup,
+  animate,
+  motion,
+  useReducedMotion,
+  type HTMLMotionProps,
+  type Transition,
+} from "framer-motion";
 
-export interface SlideRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+export const SPRING_INDICATOR: Transition = {
+  type: "spring",
+  stiffness: 460,
+  damping: 33,
+  mass: 0.78,
+};
 
-function measureRelative(container: HTMLElement, target: HTMLElement): SlideRect {
-  if (target.offsetParent === container) {
-    return {
-      x: target.offsetLeft,
-      y: target.offsetTop,
-      width: target.offsetWidth,
-      height: target.offsetHeight,
-    };
-  }
-  const cRect = container.getBoundingClientRect();
-  const tRect = target.getBoundingClientRect();
-  return {
-    x: tRect.left - cRect.left + container.scrollLeft,
-    y: tRect.top - cRect.top + container.scrollTop,
-    width: tRect.width,
-    height: tRect.height,
-  };
-}
+export const SPRING_HOVER: Transition = {
+  type: "spring",
+  stiffness: 520,
+  damping: 38,
+  mass: 0.65,
+};
 
-function findSlideItem(container: HTMLElement, key: string | null): HTMLElement | null {
-  if (key === null || key === "") return null;
-  const items = container.querySelectorAll<HTMLElement>("[data-slide-key]");
-  for (let i = 0; i < items.length; i += 1) {
-    if (items[i].getAttribute("data-slide-key") === key) {
-      return items[i];
-    }
-  }
-  return null;
-}
+export const SPRING_PANEL: Transition = {
+  type: "spring",
+  stiffness: 360,
+  damping: 32,
+  mass: 0.85,
+};
 
-/**
- * Tracks the bounding geometry of the active `[data-slide-key]` child inside a
- * `position: relative` container. Snaps cleanly on first mount (no fly-in from 0,0)
- * and smoothly glides via GPU transforms on every subsequent change or resize.
- */
-export function useSlidingIndicator<T extends HTMLElement = HTMLDivElement>(
-  activeKey: string | null,
-  depsKey = ""
-) {
-  const containerRef = useRef<T | null>(null);
-  const [rect, setRect] = useState<SlideRect | null>(null);
-  const [animate, setAnimate] = useState(false);
-  const hasMeasuredRef = useRef(false);
-
-  const measure = useCallback(() => {
-    const container = containerRef.current;
-    if (!container) return;
-    const target = findSlideItem(container, activeKey);
-    if (!target) {
-      setRect(null);
-      return;
-    }
-    const next = measureRelative(container, target);
-    if (next.width <= 0 || next.height <= 0) return;
-    setRect((prev) => {
-      if (
-        prev &&
-        Math.abs(prev.x - next.x) < 0.5 &&
-        Math.abs(prev.y - next.y) < 0.5 &&
-        Math.abs(prev.width - next.width) < 0.5 &&
-        Math.abs(prev.height - next.height) < 0.5
-      ) {
-        return prev;
-      }
-      return next;
-    });
-    if (!hasMeasuredRef.current) {
-      hasMeasuredRef.current = true;
-      window.requestAnimationFrame(() => {
-        setAnimate(true);
-      });
-    }
-  }, [activeKey]);
-
-  useLayoutEffect(() => {
-    measure();
-  }, [measure, depsKey]);
-
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
-    const target = findSlideItem(container, activeKey);
-    const ro =
-      typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(() => {
-            measure();
-          })
-        : null;
-
-    if (ro) {
-      ro.observe(container);
-      if (target) ro.observe(target);
-    }
-
-    window.addEventListener("resize", measure, { passive: true });
-    let cancelled = false;
-    if (document.fonts && typeof document.fonts.ready?.then === "function") {
-      void document.fonts.ready.then(() => {
-        if (!cancelled) measure();
-      });
-    }
-
-    return () => {
-      cancelled = true;
-      ro?.disconnect();
-      window.removeEventListener("resize", measure);
-    };
-  }, [activeKey, depsKey, measure]);
-
-  return { containerRef, rect, animate };
-}
+export const SPRING_POP: Transition = {
+  type: "spring",
+  stiffness: 500,
+  damping: 28,
+  mass: 0.7,
+};
 
 export type SlideTone = "lime" | "violet" | "lime-soft" | "violet-soft" | "surface";
+
+interface SlidingGroupCtx {
+  activeKey: string | null;
+  tone: SlideTone;
+  layoutId: string;
+  thumbClassName: string;
+}
+
+const SlidingGroupContext = createContext<SlidingGroupCtx | null>(null);
 
 interface SlidingSegmentGroupProps {
   activeKey: string | null;
   tone?: SlideTone;
   className?: string;
+  thumbClassName?: string;
   role?: string;
   "aria-label"?: string;
-  depsKey?: string;
   style?: CSSProperties;
   children: ReactNode;
 }
 
 /**
- * Drop-in segmented / tab bar wrapper with a fluid sliding pill highlight behind
- * whichever child carries `data-slide-key={activeKey}`.
+ * Framer Motion `LayoutGroup` container providing shared-element `layoutId`
+ * spring physics to every `SlidingSegmentButton` inside it.
  */
 export function SlidingSegmentGroup({
   activeKey,
   tone = "lime",
   className = "segmented",
+  thumbClassName = "",
   role,
   "aria-label": ariaLabel,
-  depsKey = "",
   style,
   children,
 }: SlidingSegmentGroupProps) {
-  const { containerRef, rect, animate } = useSlidingIndicator<HTMLDivElement>(activeKey, depsKey);
+  const uid = useId();
+  const layoutId = `pa-slide-${uid}`;
 
   return (
-    <div
-      ref={containerRef}
-      className={`pa-slide-group ${className}`}
-      role={role}
-      aria-label={ariaLabel}
-      style={style}
+    <LayoutGroup id={layoutId}>
+      <SlidingGroupContext.Provider value={{ activeKey, tone, layoutId, thumbClassName }}>
+        <div
+          className={`pa-slide-group ${className}`}
+          role={role}
+          aria-label={ariaLabel}
+          style={style}
+        >
+          {children}
+        </div>
+      </SlidingGroupContext.Provider>
+    </LayoutGroup>
+  );
+}
+
+interface SlidingSegmentButtonProps
+  extends Omit<HTMLMotionProps<"button">, "children"> {
+  slideKey: string;
+  toneOverride?: SlideTone;
+  children: ReactNode;
+}
+
+/**
+ * Interactive tab/segment button that renders a Framer Motion `layoutId` spring
+ * highlight pill behind its content whenever `slideKey === activeKey`.
+ */
+export function SlidingSegmentButton({
+  slideKey,
+  toneOverride,
+  className = "",
+  children,
+  ...rest
+}: SlidingSegmentButtonProps) {
+  const ctx = useContext(SlidingGroupContext);
+  const isActive = ctx !== null && ctx.activeKey === slideKey;
+  const resolvedTone = toneOverride ?? ctx?.tone ?? "lime";
+
+  return (
+    <motion.button
+      type="button"
+      whileTap={{ scale: 0.97 }}
+      transition={SPRING_POP}
+      className={`pa-slide-btn ${className}`}
+      {...rest}
     >
-      <span
-        aria-hidden="true"
-        className={`pa-slide-thumb pa-slide-thumb-${tone} ${animate ? "is-ready" : ""} ${
-          rect ? "is-visible" : ""
-        }`}
-        style={
-          rect
-            ? {
-                width: `${rect.width}px`,
-                height: `${rect.height}px`,
-                transform: `translate3d(${rect.x}px, ${rect.y}px, 0)`,
-              }
-            : undefined
-        }
-      />
-      {children}
-    </div>
+      {isActive && ctx && (
+        <motion.span
+          layoutId={ctx.layoutId}
+          aria-hidden="true"
+          className={`pa-fm-thumb pa-fm-thumb-${resolvedTone} ${ctx.thumbClassName}`}
+          transition={SPRING_INDICATOR}
+        />
+      )}
+      <span className="pa-slide-btn-content">{children}</span>
+    </motion.button>
+  );
+}
+
+interface SpringCollapseProps {
+  open: boolean;
+  children: ReactNode;
+  className?: string;
+}
+
+/**
+ * Smooth height + opacity Framer Motion collapsible drawer/accordion.
+ */
+export function SpringCollapse({ open, children, className }: SpringCollapseProps) {
+  return (
+    <AnimatePresence initial={false}>
+      {open && (
+        <motion.div
+          className={className}
+          initial={{ height: 0, opacity: 0 }}
+          animate={{ height: "auto", opacity: 1 }}
+          exit={{ height: 0, opacity: 0 }}
+          transition={{
+            height: { type: "spring", stiffness: 380, damping: 34, mass: 0.85 },
+            opacity: { duration: 0.18 },
+          }}
+          style={{ overflow: "hidden" }}
+        >
+          {children}
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
 
@@ -190,39 +180,27 @@ interface AnimatedNumberProps {
   decimals?: number;
   format?: (n: number) => string;
   fallback?: string;
-  duration?: number;
   className?: string;
 }
 
-function prefersReducedMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
-
 /**
- * Smooth, cancellable cubic-out numeric transition for live KPIs & horizon switches.
- * Respects `prefers-reduced-motion` and snaps immediately when reduced motion is active.
+ * Spring-driven numeric rollup powered by Framer Motion's `animate()`.
+ * Automatically snaps under `prefers-reduced-motion`.
  */
 export function AnimatedNumber({
   value,
   decimals = 0,
   format,
   fallback = "—",
-  duration = 320,
   className,
 }: AnimatedNumberProps) {
+  const reducedMotion = useReducedMotion();
   const [display, setDisplay] = useState<number | null>(
     value !== null && value !== undefined && Number.isFinite(value) ? value : null
   );
   const currentRef = useRef<number | null>(display);
-  const rafRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (rafRef.current !== null) {
-      window.cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-
     if (value === null || value === undefined || !Number.isFinite(value)) {
       currentRef.current = null;
       setDisplay(null);
@@ -230,40 +208,31 @@ export function AnimatedNumber({
     }
 
     const from = currentRef.current;
-    if (from === null || from === value || prefersReducedMotion() || duration <= 0) {
+    if (from === null || from === value || reducedMotion) {
       currentRef.current = value;
       setDisplay(value);
       return;
     }
 
-    const start = performance.now();
-    const diff = value - from;
-
-    const tick = (now: number) => {
-      const elapsed = now - start;
-      const t = Math.min(1, elapsed / duration);
-      const eased = 1 - Math.pow(1 - t, 3);
-      const next = from + diff * eased;
-      currentRef.current = next;
-      setDisplay(next);
-      if (t < 1) {
-        rafRef.current = window.requestAnimationFrame(tick);
-      } else {
+    const controls = animate(from, value, {
+      type: "spring",
+      stiffness: 240,
+      damping: 28,
+      mass: 0.7,
+      onUpdate: (latest) => {
+        currentRef.current = latest;
+        setDisplay(latest);
+      },
+      onComplete: () => {
         currentRef.current = value;
         setDisplay(value);
-        rafRef.current = null;
-      }
-    };
-
-    rafRef.current = window.requestAnimationFrame(tick);
+      },
+    });
 
     return () => {
-      if (rafRef.current !== null) {
-        window.cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
+      controls.stop();
     };
-  }, [value, duration]);
+  }, [value, reducedMotion]);
 
   if (display === null) {
     return <span className={className}>{fallback}</span>;
@@ -286,10 +255,12 @@ interface AvailabilityMeterProps {
 }
 
 /**
- * GPU-accelerated precision availability bar (`scaleX`) for quick scannability.
+ * GPU-composited spring availability bar (`scaleX`) for quick visual scanning.
  */
 export function AvailabilityMeter({ ratio, color, label }: AvailabilityMeterProps) {
   const clamped = ratio === null || !Number.isFinite(ratio) ? 0 : Math.max(0, Math.min(1, ratio));
+  const targetScale = ratio === null ? 0 : Math.max(0.03, clamped);
+
   return (
     <div
       className="pa-meter-track"
@@ -299,12 +270,11 @@ export function AvailabilityMeter({ ratio, color, label }: AvailabilityMeterProp
       aria-valuemax={label ? 100 : undefined}
       aria-valuenow={label ? Math.round(clamped * 100) : undefined}
     >
-      <div
+      <motion.div
         className="pa-meter-fill"
-        style={{
-          transform: `scaleX(${ratio === null ? 0 : Math.max(0.03, clamped)})`,
-          background: color,
-        }}
+        initial={false}
+        animate={{ scaleX: targetScale, backgroundColor: color }}
+        transition={SPRING_PANEL}
       />
     </div>
   );

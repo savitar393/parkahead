@@ -20,8 +20,14 @@ import {
   getSessionRemainingSeconds,
   type AuthSession,
 } from "../api";
+import { AnimatePresence, motion } from "framer-motion";
 import { BrandLogo } from "./BrandLogo";
-import { SlidingSegmentGroup } from "./MotionPrimitives";
+import {
+  SPRING_PANEL,
+  SPRING_POP,
+  SlidingSegmentButton,
+  SlidingSegmentGroup,
+} from "./MotionPrimitives";
 
 interface Props {
   session: AuthSession | null;
@@ -258,11 +264,15 @@ export function BulkAccessView({
   return (
     <div className="pa-page">
       <section className="auth-shell">
-        <div className="auth-card">
+        <motion.div layout transition={SPRING_PANEL} className="auth-card">
           <div className="auth-header">
-            <div className="auth-icon-badge">
+            <motion.div
+              className="auth-icon-badge"
+              whileHover={{ scale: 1.06, rotate: -2 }}
+              transition={SPRING_POP}
+            >
               <BrandLogo size={24} />
-            </div>
+            </motion.div>
             <div>
               <h1 style={{ fontSize: 20, fontWeight: 800, lineHeight: 1.25 }}>
                 {lockedFeatureLabel
@@ -277,12 +287,21 @@ export function BulkAccessView({
             </div>
           </div>
 
-          {expiredNotice && (
-            <div className="auth-notice auth-notice-warn" role="status">
-              <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
-              <span>Your 12-hour session expired. Sign in again with your registered email.</span>
-            </div>
-          )}
+          <AnimatePresence>
+            {expiredNotice && (
+              <motion.div
+                className="auth-notice auth-notice-warn"
+                role="status"
+                initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                transition={SPRING_POP}
+              >
+                <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                <span>Your 12-hour session expired. Sign in again with your registered email.</span>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           <SlidingSegmentGroup
             activeKey={authTab}
@@ -291,10 +310,9 @@ export function BulkAccessView({
             role="tablist"
             aria-label="Authentication mode"
           >
-            <button
-              type="button"
+            <SlidingSegmentButton
+              slideKey="login"
               role="tab"
-              data-slide-key="login"
               aria-selected={authTab === "login"}
               className={`auth-tab ${authTab === "login" ? "active" : ""}`}
               onClick={() => {
@@ -303,11 +321,10 @@ export function BulkAccessView({
               }}
             >
               <LogIn size={14} /> Sign in
-            </button>
-            <button
-              type="button"
+            </SlidingSegmentButton>
+            <SlidingSegmentButton
+              slideKey="register"
               role="tab"
-              data-slide-key="register"
               aria-selected={authTab === "register"}
               className={`auth-tab ${authTab === "register" ? "active" : ""}`}
               onClick={() => {
@@ -316,10 +333,23 @@ export function BulkAccessView({
               }}
             >
               <UserPlus size={14} /> Create account
-            </button>
+            </SlidingSegmentButton>
           </SlidingSegmentGroup>
 
-          <form key={authTab} onSubmit={handleSubmit} className="auth-form pa-subview-enter" style={{ gap: 13 }}>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.form
+              key={authTab}
+              onSubmit={handleSubmit}
+              className="auth-form"
+              initial={{ opacity: 0, x: authTab === "register" ? 20 : -20 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: authTab === "register" ? -20 : 20 }}
+              transition={{
+                x: { type: "spring", stiffness: 420, damping: 34, mass: 0.8 },
+                opacity: { duration: 0.16 },
+              }}
+              style={{ gap: 13 }}
+            >
             {authTab === "register" && (
               <label className="auth-field" htmlFor="auth-name">
                 <span>Full name</span>
@@ -420,17 +450,28 @@ export function BulkAccessView({
               </div>
             )}
 
-            {formError && (
-              <div className="auth-notice auth-notice-error" role="alert">
-                <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
-                <span>{formError}</span>
-              </div>
-            )}
+            <AnimatePresence>
+              {formError && (
+                <motion.div
+                  className="auth-notice auth-notice-error"
+                  role="alert"
+                  initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                  transition={SPRING_POP}
+                >
+                  <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                  <span>{formError}</span>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
-            <button
+            <motion.button
               type="submit"
               className="btn-primary"
               disabled={submitting}
+              whileTap={{ scale: 0.98 }}
+              transition={SPRING_POP}
               style={{ width: "100%", height: 42, marginTop: 4 }}
             >
               {authTab === "register" ? <UserPlus size={15} /> : <LogIn size={15} />}
@@ -439,8 +480,9 @@ export function BulkAccessView({
                 : authTab === "register"
                   ? "Create account"
                   : "Sign in"}
-            </button>
-          </form>
+            </motion.button>
+          </motion.form>
+          </AnimatePresence>
 
           <div className="auth-footer">
             <span>12-hour session · Free access</span>
@@ -455,7 +497,7 @@ export function BulkAccessView({
               </button>
             )}
           </div>
-        </div>
+        </motion.div>
       </section>
     </div>
   );

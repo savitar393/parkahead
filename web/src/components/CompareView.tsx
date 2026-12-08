@@ -26,7 +26,8 @@ import {
   tierColor,
   type DestinationAnchor,
 } from "../utils/parking";
-import { AvailabilityMeter } from "./MotionPrimitives";
+import { AnimatePresence, motion } from "framer-motion";
+import { AvailabilityMeter, SPRING_PANEL, SPRING_POP } from "./MotionPrimitives";
 
 interface Props {
   carparks: CarparkItem[];
@@ -131,44 +132,49 @@ export function CompareView({
                   aria-label="Add car park to compare"
                 />
               </div>
-              {suggestions.length > 0 && (
-                <div
-                  className="pa-dropdown-enter"
-                  style={{
-                    marginTop: 6,
-                    background: "var(--bg)",
-                    border: "1px solid var(--border-strong)",
-                    borderRadius: "var(--radius-md)",
-                    padding: 6,
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 3,
-                  }}
-                >
-                  {suggestions.map((cp) => (
-                    <button
-                      key={cp.carpark_number}
-                      type="button"
-                      className="btn-ghost"
-                      style={{ width: "100%", justifyContent: "space-between", padding: "7px 10px" }}
-                      onClick={() => {
-                        onAddCompare(cp.carpark_number);
-                        setPickerQuery("");
-                      }}
-                    >
-                      <span style={{ color: "var(--text)" }}>
-                        <strong className="num">{cp.carpark_number}</strong> ·{" "}
-                        <span style={{ color: "var(--text-muted)", fontSize: 12 }}>
-                          {cp.address ?? "—"}
+              <AnimatePresence>
+                {suggestions.length > 0 && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                    transition={SPRING_POP}
+                    style={{
+                      marginTop: 6,
+                      background: "var(--bg)",
+                      border: "1px solid var(--border-strong)",
+                      borderRadius: "var(--radius-md)",
+                      padding: 6,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 3,
+                    }}
+                  >
+                    {suggestions.map((cp) => (
+                      <button
+                        key={cp.carpark_number}
+                        type="button"
+                        className="btn-ghost"
+                        style={{ width: "100%", justifyContent: "space-between", padding: "7px 10px" }}
+                        onClick={() => {
+                          onAddCompare(cp.carpark_number);
+                          setPickerQuery("");
+                        }}
+                      >
+                        <span style={{ color: "var(--text)" }}>
+                          <strong className="num">{cp.carpark_number}</strong> ·{" "}
+                          <span style={{ color: "var(--text-muted)", fontSize: 12 }}>
+                            {cp.address ?? "—"}
+                          </span>
                         </span>
-                      </span>
-                      <span className="num" style={{ color: "var(--avail-high)", fontSize: 12 }}>
-                        {cp.lots_available ?? "—"} free
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
+                        <span className="num" style={{ color: "var(--avail-high)", fontSize: 12 }}>
+                          {cp.lots_available ?? "—"} free
+                        </span>
+                      </button>
+                    ))}
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           )}
         </section>
@@ -185,7 +191,8 @@ export function CompareView({
             </button>
           </div>
         ) : (
-          <div className="compare-columns pa-stagger">
+          <div className="compare-columns">
+            <AnimatePresence mode="popLayout">
             {selected.map((cp) => {
               const isBest = cp.carpark_number === bestId;
               const curRate = currentAvailabilityRate(cp);
@@ -204,7 +211,15 @@ export function CompareView({
                   : null;
 
               return (
-                <div key={cp.carpark_number} className={`compare-card ${isBest ? "best" : ""}`}>
+                <motion.div
+                  key={cp.carpark_number}
+                  layout
+                  initial={{ opacity: 0, y: 14, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.94 }}
+                  transition={SPRING_PANEL}
+                  className={`compare-card ${isBest ? "best" : ""}`}
+                >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
                     <div>
                       <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
@@ -350,9 +365,10 @@ export function CompareView({
                       <Navigation size={14} /> Get directions <ExternalLink size={12} />
                     </a>
                   )}
-                </div>
+                </motion.div>
               );
             })}
+            </AnimatePresence>
           </div>
         )}
 
