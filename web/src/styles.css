@@ -2055,11 +2055,12 @@ a:focus-visible {
   -webkit-overflow-scrolling: touch;
 }
 
-/* Insights & Operations Admin Header + System Health */
-.insights-header {
+/* Insights & Operations Borderless Header + System Health */
+.insights-top-header {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
+  padding-bottom: 4px;
 }
 
 .insights-header-top {
@@ -2067,7 +2068,7 @@ a:focus-visible {
   justify-content: space-between;
   align-items: flex-start;
   flex-wrap: wrap;
-  gap: 12px 16px;
+  gap: 10px 16px;
 }
 
 .insights-header-actions {
@@ -2087,10 +2088,9 @@ a:focus-visible {
 }
 
 .insights-tabs-wrap {
+  position: relative;
   width: 100%;
   overflow-x: auto;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
 }
@@ -2112,35 +2112,27 @@ a:focus-visible {
   white-space: nowrap;
 }
 
-.ops-bar {
+.sla-card-header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   flex-wrap: wrap;
-  gap: 12px 16px;
+  gap: 10px 16px;
+  margin-bottom: 14px;
 }
 
-.ops-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.ops-meta-title {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-family: var(--font-heading);
-  font-size: 14.5px;
-  font-weight: 700;
-}
-
-.ops-meta-sub {
+.muted-meta-line {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 8px;
+  gap: 4px 7px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.muted-meta-inline {
   font-size: 12px;
+  font-weight: 500;
   color: var(--text-muted);
 }
 
@@ -2151,15 +2143,15 @@ a:focus-visible {
 }
 
 .ops-actions .btn-secondary {
-  padding: 7px 11px;
-  font-size: 12.5px;
+  padding: 6px 11px;
+  font-size: 12px;
 }
 
 .ops-status-banner {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 13px;
+  padding: 9px 12px;
   border-radius: var(--radius-md);
   font-size: 12.5px;
   font-weight: 500;
@@ -2177,9 +2169,55 @@ a:focus-visible {
   color: var(--avail-low);
 }
 
+.sla-mobile-pill {
+  display: none;
+}
+
+.sla-col-status {
+  white-space: nowrap;
+}
+
+.pa-accordion {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 14px 18px;
+}
+
+.pa-accordion summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: var(--font-heading);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.pa-accordion summary::-webkit-details-marker {
+  display: none;
+}
+
+.pa-accordion[open] summary {
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.urban-subnav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
 .health-bar-track {
   display: flex;
-  height: 10px;
+  height: 9px;
   width: 100%;
   border-radius: 999px;
   overflow: hidden;
@@ -2228,6 +2266,71 @@ a:focus-visible {
 .health-sample-chip:hover {
   border-color: var(--avail-low);
   background: var(--avail-low-dim);
+}
+
+@media (max-width: 720px) {
+  .insights-tabs-wrap {
+    mask-image: linear-gradient(to right, #000 0%, #000 88%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 88%, transparent 100%);
+    padding-right: 18px;
+  }
+
+  .sla-table thead {
+    display: none;
+  }
+
+  .sla-table tbody {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .sla-table tr {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 11px 12px;
+    border-radius: var(--radius-md);
+    background: var(--bg);
+    border: 1px solid var(--border);
+  }
+
+  .sla-table td {
+    padding: 0;
+    border: none;
+  }
+
+  .sla-col-name {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .sla-mobile-pill {
+    display: inline-flex;
+    flex-shrink: 0;
+  }
+
+  .sla-col-status {
+    display: none;
+  }
+
+  .sla-col-comp {
+    font-size: 11.5px;
+  }
+
+  .sla-col-metric,
+  .sla-col-target {
+    font-size: 12px;
+  }
+
+  .sla-col-metric::before,
+  .sla-col-target::before {
+    content: attr(data-label) ": ";
+    color: var(--text-subtle);
+    font-weight: 600;
+  }
 }
 
 /* Diurnal Heatmap */
@@ -2438,9 +2541,21 @@ a:focus-visible {
 
   .home-grid,
   .two-col,
-  .three-col,
-  .kpi-grid {
+  .three-col {
     grid-template-columns: 1fr;
+  }
+
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .kpi-box {
+    padding: 10px 12px;
+  }
+
+  .kpi-value {
+    font-size: 19px;
   }
 
   .time-choice-grid {

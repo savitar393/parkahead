@@ -6,6 +6,7 @@ import {
   Bike,
   Building2,
   Car,
+  ChevronDown,
   Download,
   Leaf,
   RefreshCw,
@@ -14,14 +15,14 @@ import {
   Zap,
 } from "lucide-react";
 import {
-  ResponsiveContainer,
-  BarChart,
   Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
+  BarChart,
   CartesianGrid,
   Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
 } from "recharts";
 import { api, type UrbanAnalyticsResponse } from "../api";
 import { formatSgtShort } from "../utils/parking";
@@ -29,16 +30,19 @@ import { SlidingSegmentButton, SlidingSegmentGroup } from "./MotionPrimitives";
 
 interface Props {
   onOpenCarpark: (id: string) => void;
+  refreshToken?: number;
 }
+
+type UrbanSection = "traffic" | "siting" | "policy";
 
 const SPEEDBAND_LABELS: Record<string, string> = {
   "1": "<10",
-  "2": "10-19",
-  "3": "20-29",
-  "4": "30-39",
-  "5": "40-49",
-  "6": "50-59",
-  "7": "60-69",
+  "2": "10–19",
+  "3": "20–29",
+  "4": "30–39",
+  "5": "40–49",
+  "6": "50–59",
+  "7": "60–69",
   "8": "70+",
 };
 
@@ -50,12 +54,29 @@ function bandColor(band: number): string {
   return "#4ADE80";
 }
 
-export function UrbanPlannerPanel({ onOpenCarpark }: Props) {
+function shortFacilityType(raw: string): string {
+  const upper = (raw || "").trim().toUpperCase();
+  if (upper.includes("SURFACE/MULTI")) return "Surface / MSCP";
+  if (upper.includes("MULTI-STOREY")) return "MSCP";
+  if (upper.includes("SURFACE")) return "Surface";
+  if (upper.includes("BASEMENT")) return "Basement";
+  if (upper.includes("COVERED")) return "Covered";
+  if (upper.includes("MECHANISED")) return "Mechanised";
+  return raw || "-";
+}
+
+export function UrbanPlannerPanel({ onOpenCarpark, refreshToken = 0 }: Props) {
   const [data, setData] = useState<UrbanAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const [section, setSection] = useState<UrbanSection>("traffic");
   const [evMode, setEvMode] = useState<"overnight" | "fast">("overnight");
   const [auditMode, setAuditMode] = useState<"underutilized" | "bottlenecks">("underutilized");
+
+  const [showAllIncidents, setShowAllIncidents] = useState(false);
+  const [showAllEv, setShowAllEv] = useState(false);
+  const [showAllPairs, setShowAllPairs] = useState(false);
 
   // Transparent policy scenario simulator assumptions (all user-adjustable)
   const [tripsPerSitePerDay, setTripsPerSitePerDay] = useState(18);
@@ -81,14 +102,14 @@ export function UrbanPlannerPanel({ onOpenCarpark }: Props) {
     const ctrl = new AbortController();
     void loadAnalytics(ctrl.signal);
     return () => ctrl.abort();
-  }, []);
+  }, [refreshToken]);
 
   const speedBandChart = useMemo(() => {
     const raw = data?.traffic_summary.speedband_counts;
     if (!raw) return [];
     return ["1", "2", "3", "4", "5", "6", "7", "8"].map((b) => ({
       band: Number(b),
-      label: `${SPEEDBAND_LABELS[b]} km/h`,
+      label: SPEEDBAND_LABELS[b],
       links: Number(raw[b] ?? 0),
     }));
   }, [data]);
@@ -161,412 +182,415 @@ export function UrbanPlannerPanel({ onOpenCarpark }: Props) {
   const land = data.land_capacity_audit;
   const fleet = data.commercial_fleet_summary;
 
-  // Transparent cruising & CO2 scenario calculation anchored on live near-full carparks (>=85%)
+  const visibleIncidents = showAllIncidents ? t.incidents : t.incidents.slice(0, 4);
+  const pairedCorridors = t.top_congested_roads
+    .filter((r) => r.nearby_hdb_avg_occ_pct !== null && r.nearby_hdb_avg_occ_pct !== undefined)
+    .slice(0, 6);
+  const evRows = evMode === "overnight" ? ev.overnight_slow_candidates : ev.daytime_fast_candidates;
+  const visibleEvRows = showAllEv ? evRows : evRows.slice(0, 6);
+  const visiblePairs = showAllPairs
+    ? data.surge_pricing_candidates
+    : data.surge_pricing_candidates.slice(0, 6);
+
   const impactedSites = Math.max(1, corr.near_full_carparks_now);
   const dailyDivertedTrips = impactedSites * tripsPerSitePerDay;
   const dailyCruisingHoursSaved = (dailyDivertedTrips * cruisingMinSaved) / 60;
-  // Assume 15 km/h average estate cruising speed -> distance_km = (min / 60) * 15
   const dailyKmAvoided = dailyCruisingHoursSaved * 15;
   const dailyCo2KgAvoided = (dailyKmAvoided * emissionGPerKm) / 1000;
 
   return (
     <>
-      {/* 1. Live LTA Traffic Congestion & Multimodal Mobility Pulse */}
-      <section className="pa-card">
-        <div className="pa-card-title">
-          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <Activity size={16} color="#FB7185" /> Live Singapore Traffic Congestion &amp; Mobility Pulse
-          </span>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <span className={`pill ${t.lta_enabled ? "pill-high" : "pill-mod"}`}>
-              {t.lta_enabled ? `LTA DataMall Live (${t.sampled_links.toLocaleString()} links)` : "LTA Key Pending"}
-            </span>
-            <button
-              type="button"
-              className="btn-secondary"
-              style={{ padding: "4px 9px", fontSize: 11.5 }}
-              onClick={() => void loadAnalytics()}
-              disabled={loading}
-            >
-              <RefreshCw size={12} /> Refresh
-            </button>
-          </div>
-        </div>
+      {/* Focused 3-View Sub-Navigation (Replaces 4-Viewport Vertical Wall) */}
+      <div className="urban-subnav">
+        <SlidingSegmentGroup
+          activeKey={section}
+          tone={section === "policy" ? "violet" : "lime"}
+          className="segmented insights-tabs"
+          role="tablist"
+          aria-label="Urban planner views"
+        >
+          <SlidingSegmentButton
+            slideKey="traffic"
+            role="tab"
+            aria-selected={section === "traffic"}
+            className={`seg-btn ${section === "traffic" ? "active-now" : ""}`}
+            onClick={() => setSection("traffic")}
+          >
+            <Activity size={13} />
+            Traffic &amp; Coupling
+          </SlidingSegmentButton>
+          <SlidingSegmentButton
+            slideKey="siting"
+            role="tab"
+            aria-selected={section === "siting"}
+            className={`seg-btn ${section === "siting" ? "active-now" : ""}`}
+            onClick={() => setSection("siting")}
+          >
+            <Zap size={13} />
+            EV &amp; Land Audit
+          </SlidingSegmentButton>
+          <SlidingSegmentButton
+            slideKey="policy"
+            role="tab"
+            aria-selected={section === "policy"}
+            className={`seg-btn ${section === "policy" ? "active-forecast" : ""}`}
+            onClick={() => setSection("policy")}
+          >
+            <Leaf size={13} />
+            Policy &amp; CO&#8322;
+          </SlidingSegmentButton>
+        </SlidingSegmentGroup>
 
-        <div className="kpi-grid num" style={{ marginBottom: 14 }}>
-          <div className="kpi-box">
-            <div className="kpi-label">Congested Road Links</div>
-            <div
-              className="kpi-value"
-              style={{
-                color:
-                  (t.congested_links_pct ?? 0) >= 35
-                    ? "var(--avail-low)"
-                    : (t.congested_links_pct ?? 0) >= 20
-                    ? "var(--avail-mod)"
-                    : "var(--avail-high)",
-              }}
-            >
-              {t.congested_links_pct !== null ? `${t.congested_links_pct}%` : "—"}
+        <span className="muted-meta-inline num">
+          {t.lta_enabled
+            ? `LTA DataMall ${t.sampled_links.toLocaleString()} links · Updated ${formatSgtShort(t.fetched_at_utc)}`
+            : "LTA feed pending"}
+        </span>
+      </div>
+
+      {section === "traffic" && (
+        <>
+          {/* Live LTA Traffic KPIs */}
+          <div className="kpi-grid num">
+            <div className="kpi-box">
+              <div className="kpi-label">Congested Road Links</div>
+              <div
+                className="kpi-value"
+                style={{
+                  color:
+                    (t.congested_links_pct ?? 0) >= 35
+                      ? "var(--avail-low)"
+                      : (t.congested_links_pct ?? 0) >= 20
+                      ? "var(--avail-mod)"
+                      : "var(--avail-high)",
+                }}
+              >
+                {t.congested_links_pct !== null ? `${t.congested_links_pct}%` : "-"}
+              </div>
+              <div className="kpi-sub">{t.sampled_links.toLocaleString()} LTA v4 links</div>
             </div>
-            <div className="kpi-sub">
-              {t.sampled_links.toLocaleString()} LTA v4 SpeedBand links
+
+            <div className="kpi-box">
+              <div className="kpi-label">Expressway / Arterial</div>
+              <div className="kpi-value" style={{ fontSize: 20 }}>
+                {t.expressway_avg_kmh !== null ? `${t.expressway_avg_kmh}` : "-"}
+                <span style={{ fontSize: 12.5, color: "var(--text-muted)", fontWeight: 500 }}>
+                  {" "}
+                  / {t.arterial_avg_kmh !== null ? `${t.arterial_avg_kmh}` : "-"} km/h
+                </span>
+              </div>
+              <div className="kpi-sub">Island mean {t.overall_avg_kmh ?? "-"} km/h</div>
+            </div>
+
+            <div className="kpi-box">
+              <div className="kpi-label">LTA Traffic Incidents</div>
+              <div
+                className="kpi-value"
+                style={{ color: t.incidents_count > 0 ? "var(--avail-mod)" : "var(--avail-high)" }}
+              >
+                {t.incidents_count}
+              </div>
+              <div className="kpi-sub">Active island-wide alerts</div>
+            </div>
+
+            <div className="kpi-box">
+              <div className="kpi-label">Available Taxis (SG)</div>
+              <div className="kpi-value" style={{ color: "var(--historical)" }}>
+                {t.taxi_count_island.toLocaleString()}
+              </div>
+              <div className="kpi-sub">Live GPS fleet density</div>
             </div>
           </div>
 
-          <div className="kpi-box">
-            <div className="kpi-label">Expressway / Arterial Speed</div>
-            <div className="kpi-value" style={{ fontSize: 20 }}>
-              {t.expressway_avg_kmh !== null ? `${t.expressway_avg_kmh}` : "—"}
-              <span style={{ fontSize: 13, color: "var(--text-muted)", fontWeight: 500 }}>
-                {" "}
-                / {t.arterial_avg_kmh !== null ? `${t.arterial_avg_kmh}` : "—"} km/h
+          {/* SpeedBand Distribution + Clean Non-Nested Incident List */}
+          <div className="two-col">
+            <section className="pa-card">
+              <div className="pa-card-title">
+                <span>LTA Road SpeedBand Distribution (km/h)</span>
+                <span className="muted-meta-inline">Band 1 Jam → Band 8 Free</span>
+              </div>
+              {speedBandChart.length > 0 ? (
+                <div style={{ width: "100%", height: 210 }}>
+                  <ResponsiveContainer>
+                    <BarChart data={speedBandChart} margin={{ top: 6, right: 8, left: -16, bottom: 0 }}>
+                      <CartesianGrid stroke="#243247" strokeDasharray="3 3" />
+                      <XAxis dataKey="label" interval={0} tick={{ fill: "#94A3B8", fontSize: 10.5 }} />
+                      <YAxis tick={{ fill: "#94A3B8", fontSize: 10.5 }} />
+                      <Tooltip
+                        contentStyle={{ background: "#0B1120", border: "1px solid #344763", borderRadius: 8, fontSize: 12 }}
+                        formatter={(v: any) => [`${Number(v).toLocaleString()} links`, "LTA Road Links"]}
+                      />
+                      <Bar dataKey="links" radius={[4, 4, 0, 0]}>
+                        {speedBandChart.map((row) => (
+                          <Cell key={row.band} fill={bandColor(row.band)} />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              ) : (
+                <div style={{ color: "var(--text-muted)", fontSize: 12.5 }}>SpeedBand distribution unavailable.</div>
+              )}
+            </section>
+
+            <section className="pa-card">
+              <div className="pa-card-title">
+                <span>Active LTA Incidents ({t.incidents.length})</span>
+                {t.incidents.length > 4 && (
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    style={{ padding: "2px 6px", fontSize: 12 }}
+                    onClick={() => setShowAllIncidents((v) => !v)}
+                  >
+                    {showAllIncidents ? "Show top 4" : `Show all (${t.incidents.length})`}
+                  </button>
+                )}
+              </div>
+              {visibleIncidents.length > 0 ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+                  {visibleIncidents.map((inc, i) => (
+                    <div
+                      key={`${inc.type}-${i}`}
+                      style={{
+                        padding: "8px 10px",
+                        borderRadius: "var(--radius-sm)",
+                        background: "var(--bg)",
+                        border: "1px solid var(--border)",
+                        fontSize: 12,
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 2 }}>
+                        <AlertTriangle size={12} color="#FB7185" />
+                        <strong style={{ color: "var(--avail-mod)" }}>{inc.type}</strong>
+                      </div>
+                      <div style={{ color: "var(--text-muted)", lineHeight: 1.35 }}>{inc.message}</div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ color: "var(--avail-high)", fontSize: 12.5 }}>
+                  No active LTA incidents reported across Singapore right now.
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* Traffic <-> Parking Saturation Coupling */}
+          <section className="pa-card">
+            <div className="pa-card-title">
+              <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Car size={16} color="#BEF264" /> Traffic Congestion &harr; HDB Parking Coupling
+              </span>
+              <span className="muted-meta-inline num">
+                {corr.paired_carparks.toLocaleString()} carparks paired (&le;1.1 km)
               </span>
             </div>
-            <div className="kpi-sub">Island mean: {t.overall_avg_kmh ?? "—"} km/h</div>
-          </div>
 
-          <div className="kpi-box">
-            <div className="kpi-label">Live LTA Traffic Incidents</div>
-            <div
-              className="kpi-value"
-              style={{ color: t.incidents_count > 0 ? "var(--avail-mod)" : "var(--avail-high)" }}
-            >
-              {t.incidents_count}
+            <div className="three-col num" style={{ marginBottom: 14 }}>
+              <div className="kpi-box">
+                <div className="kpi-label">Congested Zones (&lt;25 km/h)</div>
+                <div className="kpi-value" style={{ color: "var(--avail-low)" }}>
+                  {corr.congested_zone_avg_occ_pct !== null ? `${corr.congested_zone_avg_occ_pct}%` : "-"}
+                </div>
+                <div className="kpi-sub">Avg occ ({corr.congested_zone_count} carparks)</div>
+              </div>
+              <div className="kpi-box">
+                <div className="kpi-label">Free-Flow Zones (&ge;40 km/h)</div>
+                <div className="kpi-value" style={{ color: "var(--avail-high)" }}>
+                  {corr.freeflow_zone_avg_occ_pct !== null ? `${corr.freeflow_zone_avg_occ_pct}%` : "-"}
+                </div>
+                <div className="kpi-sub">Avg occ ({corr.freeflow_zone_count} carparks)</div>
+              </div>
+              <div className="kpi-box">
+                <div className="kpi-label">Speed–Occupancy Gap</div>
+                <div className="kpi-value" style={{ color: "var(--forecast)" }}>
+                  {corr.occ_gap_pp !== null
+                    ? `${corr.occ_gap_pp >= 0 ? "+" : ""}${corr.occ_gap_pp} pp`
+                    : "-"}
+                </div>
+                <div className="kpi-sub">
+                  Pearson r = {corr.pearson_r_speed_vs_occ !== null ? corr.pearson_r_speed_vs_occ : "-"}
+                </div>
+              </div>
             </div>
-            <div className="kpi-sub">
-              Updated {formatSgtShort(t.fetched_at_utc)}
-            </div>
-          </div>
 
-          <div className="kpi-box">
-            <div className="kpi-label">Live Available Taxis (SG)</div>
-            <div className="kpi-value" style={{ color: "var(--historical)" }}>
-              {t.taxi_count_island.toLocaleString()}
-            </div>
-            <div className="kpi-sub">data.gov.sg live GPS fleet density</div>
-          </div>
-        </div>
-
-        <div className="two-col">
-          {/* SpeedBand 1-8 Distribution Chart */}
-          <div>
-            <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-muted)", marginBottom: 8 }}>
-              LTA Road SpeedBand Distribution (Band 1 = &lt;10 km/h Jam → Band 8 = 70+ km/h Free Flow)
-            </div>
-            {speedBandChart.length > 0 ? (
-              <div style={{ width: "100%", height: 195 }}>
-                <ResponsiveContainer>
-                  <BarChart data={speedBandChart} margin={{ top: 6, right: 8, left: -16, bottom: 0 }}>
-                    <CartesianGrid stroke="#243247" strokeDasharray="3 3" />
-                    <XAxis dataKey="label" tick={{ fill: "#94A3B8", fontSize: 10 }} />
-                    <YAxis tick={{ fill: "#94A3B8", fontSize: 10 }} />
-                    <Tooltip
-                      contentStyle={{ background: "#0B1120", border: "1px solid #344763", borderRadius: 8, fontSize: 12 }}
-                      formatter={(v: any) => [`${Number(v).toLocaleString()} links`, "LTA Road Links"]}
-                    />
-                    <Bar dataKey="links" radius={[4, 4, 0, 0]}>
-                      {speedBandChart.map((row) => (
-                        <Cell key={row.band} fill={bandColor(row.band)} />
+            <div className="two-col">
+              <div>
+                <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 8 }}>
+                  Slowest Corridors with Nearby HDB (&le;1.2 km)
+                </div>
+                <div className="table-scroll">
+                  <table className="data-table num">
+                    <thead>
+                      <tr>
+                        <th>Road Corridor</th>
+                        <th>Speed</th>
+                        <th>Nearby HDB</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pairedCorridors.map((r) => (
+                        <tr key={r.road_name}>
+                          <td>
+                            <strong>{r.road_name}</strong>
+                            <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                              {r.road_category} · {r.link_count} links
+                            </div>
+                          </td>
+                          <td style={{ color: bandColor(r.min_speed_band), fontWeight: 700, whiteSpace: "nowrap" }}>
+                            {r.avg_speed_kmh} km/h
+                          </td>
+                          <td style={{ whiteSpace: "nowrap" }}>
+                            {r.nearby_hdb_avg_occ_pct}% ({r.nearby_hdb_count})
+                          </td>
+                        </tr>
                       ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            ) : (
-              <div style={{ color: "var(--text-muted)", fontSize: 12.5 }}>SpeedBand distribution unavailable.</div>
-            )}
-          </div>
 
-          {/* Live LTA Incidents Feed */}
-          <div>
-            <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-muted)", marginBottom: 8 }}>
-              Active LTA Traffic Incidents ({t.incidents.length})
-            </div>
-            {t.incidents.length > 0 ? (
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 195, overflowY: "auto" }}>
-                {t.incidents.map((inc, i) => (
-                  <div
-                    key={`${inc.type}-${i}`}
-                    style={{
-                      padding: "8px 10px",
-                      borderRadius: "var(--radius-sm)",
-                      background: "var(--bg)",
-                      border: "1px solid var(--border)",
-                      fontSize: 12,
-                    }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 2 }}>
-                      <AlertTriangle size={12} color="#FB7185" />
-                      <strong style={{ color: "var(--avail-mod)" }}>{inc.type}</strong>
-                    </div>
-                    <div style={{ color: "var(--text-muted)", lineHeight: 1.35 }}>{inc.message}</div>
+              <div>
+                <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 8 }}>
+                  Cruising-for-Parking Risk Hotspots
+                </div>
+                {corr.cruising_hotspots.length > 0 ? (
+                  <div className="table-scroll">
+                    <table className="data-table num">
+                      <thead>
+                        <tr>
+                          <th>Carpark</th>
+                          <th>HDB Occ</th>
+                          <th>Speed</th>
+                          <th>Risk</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {corr.cruising_hotspots.slice(0, 6).map((h) => (
+                          <tr
+                            key={h.carpark_number}
+                            style={{ cursor: "pointer" }}
+                            onClick={() => onOpenCarpark(h.carpark_number)}
+                          >
+                            <td>
+                              <strong>{h.carpark_number}</strong>
+                              <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                                {h.address}
+                              </div>
+                            </td>
+                            <td style={{ color: "var(--avail-low)", fontWeight: 700, whiteSpace: "nowrap" }}>
+                              {h.occupancy_pct}% ({h.lots_available})
+                            </td>
+                            <td style={{ color: "var(--avail-mod)", whiteSpace: "nowrap" }}>
+                              {h.nearby_speed_kmh} km/h
+                            </td>
+                            <td style={{ fontWeight: 700, color: "var(--avail-low)" }}>
+                              {h.cruising_risk_score}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
-                ))}
+                ) : (
+                  <div style={{ color: "var(--text-muted)", fontSize: 12.5 }}>
+                    No simultaneous slow-road + near-full cruising hotspots detected right now.
+                  </div>
+                )}
               </div>
-            ) : (
-              <div style={{ color: "var(--avail-high)", fontSize: 12.5 }}>
-                No active LTA incidents reported across Singapore right now.
+            </div>
+          </section>
+        </>
+      )}
+
+      {section === "siting" && (
+        <>
+          {/* Dedicated Commercial & Fleet Capacity Strip */}
+          <div className="three-col num">
+            <div className="kpi-box">
+              <div className="kpi-label" style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                <Bike size={13} color="#BEF264" /> Motorcycle (Y) Fleet
               </div>
-            )}
+              <div className="kpi-value" style={{ fontSize: 20 }}>
+                {fleet.motorcycle_available_lots.toLocaleString()}
+                <span style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500 }}>
+                  {" "}
+                  / {fleet.motorcycle_total_lots.toLocaleString()} free
+                </span>
+              </div>
+              <div className="kpi-sub">{fleet.motorcycle_carparks} sites reporting live</div>
+            </div>
+            <div className="kpi-box">
+              <div className="kpi-label" style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                <Truck size={13} color="#FBBF24" /> Heavy Vehicle (H) Fleet
+              </div>
+              <div className="kpi-value" style={{ fontSize: 20 }}>
+                {fleet.heavy_available_lots.toLocaleString()}
+                <span style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500 }}>
+                  {" "}
+                  / {fleet.heavy_total_lots.toLocaleString()} free
+                </span>
+              </div>
+              <div className="kpi-sub">{fleet.heavy_carparks} sites reporting live</div>
+            </div>
+            <div className="kpi-box">
+              <div className="kpi-label">High-Clearance (&ge;2.15m / Open)</div>
+              <div className="kpi-value" style={{ fontSize: 20, color: "var(--historical)" }}>
+                {fleet.high_clearance_carparks.toLocaleString()}
+              </div>
+              <div className="kpi-sub">Van &amp; commercial delivery accessible</div>
+            </div>
           </div>
-        </div>
-      </section>
 
-      {/* 2. Traffic Congestion <-> Parking Saturation Coupling & Cruising Hotspots */}
-      <section className="pa-card">
-        <div className="pa-card-title">
-          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <Car size={16} color="#BEF264" /> Traffic Congestion &harr; HDB Parking Saturation Coupling
-          </span>
-          <span className="pill num">
-            {corr.paired_carparks.toLocaleString()} carparks spatially paired (&le;1.1 km)
-          </span>
-        </div>
+          {/* EV Charger Siting */}
+          <section className="pa-card">
+            <div className="pa-card-title">
+              <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Zap size={16} color="#BEF264" /> EV Charger Siting (Green Plan 2030)
+              </span>
+              <SlidingSegmentGroup
+                activeKey={evMode}
+                tone={evMode === "fast" ? "violet" : "lime"}
+                className="segmented"
+                role="group"
+                aria-label="EV charger type"
+              >
+                <SlidingSegmentButton
+                  slideKey="overnight"
+                  className={`seg-btn ${evMode === "overnight" ? "active-now" : ""}`}
+                  onClick={() => setEvMode("overnight")}
+                >
+                  Overnight Slow
+                </SlidingSegmentButton>
+                <SlidingSegmentButton
+                  slideKey="fast"
+                  className={`seg-btn ${evMode === "fast" ? "active-forecast" : ""}`}
+                  onClick={() => setEvMode("fast")}
+                >
+                  Daytime Fast
+                </SlidingSegmentButton>
+              </SlidingSegmentGroup>
+            </div>
+            <p style={{ color: "var(--text-muted)", fontSize: 12.5, margin: "0 0 12px" }}>
+              {evMode === "overnight"
+                ? "Ranked by high, stable 22:00–06:00 SGT residential occupancy, shelter, and capacity (AC slow chargers)."
+                : "Ranked by 08:00–19:00 SGT turnover volatility and daytime demand (DC fast chargers)."}
+            </p>
 
-        <div className="three-col num" style={{ marginBottom: 14 }}>
-          <div className="kpi-box">
-            <div className="kpi-label">Congested Zones (&lt;25 km/h)</div>
-            <div className="kpi-value" style={{ color: "var(--avail-low)" }}>
-              {corr.congested_zone_avg_occ_pct !== null ? `${corr.congested_zone_avg_occ_pct}%` : "—"}
-            </div>
-            <div className="kpi-sub">
-              Avg HDB occupancy ({corr.congested_zone_count} carparks)
-            </div>
-          </div>
-          <div className="kpi-box">
-            <div className="kpi-label">Free-Flow Zones (&ge;40 km/h)</div>
-            <div className="kpi-value" style={{ color: "var(--avail-high)" }}>
-              {corr.freeflow_zone_avg_occ_pct !== null ? `${corr.freeflow_zone_avg_occ_pct}%` : "—"}
-            </div>
-            <div className="kpi-sub">
-              Avg HDB occupancy ({corr.freeflow_zone_count} carparks)
-            </div>
-          </div>
-          <div className="kpi-box">
-            <div className="kpi-label">Live Speed–Occupancy Coupling</div>
-            <div className="kpi-value" style={{ color: "var(--forecast)" }}>
-              {corr.occ_gap_pp !== null
-                ? `${corr.occ_gap_pp >= 0 ? "+" : ""}${corr.occ_gap_pp} pp`
-                : "—"}
-            </div>
-            <div className="kpi-sub">
-              Pearson r = {corr.pearson_r_speed_vs_occ !== null ? corr.pearson_r_speed_vs_occ : "—"} (speed vs occ)
-            </div>
-          </div>
-        </div>
-
-        <div className="two-col">
-          {/* Top Congested Corridors x Nearby HDB Occupancy */}
-          <div>
-            <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 8 }}>
-              Slowest Major Corridors &times; Nearby HDB Parking (&le;1.2 km)
-            </div>
-            <div style={{ overflowX: "auto" }}>
+            <div className="table-scroll">
               <table className="data-table num">
                 <thead>
                   <tr>
-                    <th>Road Corridor</th>
-                    <th>Avg Speed</th>
-                    <th>Nearby HDB Occ</th>
+                    <th>Carpark</th>
+                    <th>Type</th>
+                    <th>Capacity</th>
+                    <th>{evMode === "overnight" ? "Overnight Occ (22–06h)" : "Daytime Turnover"}</th>
+                    <th>Score</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {t.top_congested_roads.slice(0, 8).map((r) => (
-                    <tr key={r.road_name}>
-                      <td>
-                        <strong>{r.road_name}</strong>
-                        <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                          {r.road_category} · {r.link_count} links
-                        </div>
-                      </td>
-                      <td style={{ color: bandColor(r.min_speed_band), fontWeight: 700 }}>
-                        {r.avg_speed_kmh} km/h
-                      </td>
-                      <td>
-                        {r.nearby_hdb_avg_occ_pct !== null && r.nearby_hdb_avg_occ_pct !== undefined
-                          ? `${r.nearby_hdb_avg_occ_pct}% (${r.nearby_hdb_count})`
-                          : "No HDB nearby"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* Cruising-for-Parking Congestion Hotspots */}
-          <div>
-            <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 8 }}>
-              Cruising-for-Parking Risk Hotspots (Slow Roads + Full Carparks)
-            </div>
-            {corr.cruising_hotspots.length > 0 ? (
-              <div style={{ overflowX: "auto" }}>
-                <table className="data-table num">
-                  <thead>
-                    <tr>
-                      <th>Carpark</th>
-                      <th>HDB Occ</th>
-                      <th>Road Speed</th>
-                      <th>Risk</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {corr.cruising_hotspots.slice(0, 8).map((h) => (
-                      <tr
-                        key={h.carpark_number}
-                        style={{ cursor: "pointer" }}
-                        onClick={() => onOpenCarpark(h.carpark_number)}
-                      >
-                        <td>
-                          <strong>{h.carpark_number}</strong>
-                          <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                            {h.address} · {h.nearby_taxis} taxis nearby
-                          </div>
-                        </td>
-                        <td style={{ color: "var(--avail-low)", fontWeight: 700 }}>
-                          {h.occupancy_pct}% ({h.lots_available} free)
-                        </td>
-                        <td style={{ color: "var(--avail-mod)" }}>{h.nearby_speed_kmh} km/h</td>
-                        <td>
-                          <span className="pill pill-low">{h.cruising_risk_score}</span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div style={{ color: "var(--text-muted)", fontSize: 12.5 }}>
-                No simultaneous slow-road + near-full cruising hotspots detected right now.
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* 3. Singapore Green Plan 2030: EV Charger Siting Intelligence */}
-      <section className="pa-card">
-        <div className="pa-card-title">
-          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <Zap size={16} color="#BEF264" /> Singapore Green Plan 2030 — EV Charger Siting (168h Real Profile)
-          </span>
-          <SlidingSegmentGroup
-            activeKey={evMode}
-            tone={evMode === "fast" ? "violet" : "lime"}
-            className="segmented"
-            role="group"
-            aria-label="EV charger type"
-          >
-            <SlidingSegmentButton
-              slideKey="overnight"
-              className={`seg-btn ${evMode === "overnight" ? "active-now" : ""}`}
-              onClick={() => setEvMode("overnight")}
-            >
-              Overnight Slow Chargers
-            </SlidingSegmentButton>
-            <SlidingSegmentButton
-              slideKey="fast"
-              className={`seg-btn ${evMode === "fast" ? "active-forecast" : ""}`}
-              onClick={() => setEvMode("fast")}
-            >
-              Daytime Fast Chargers
-            </SlidingSegmentButton>
-          </SlidingSegmentGroup>
-        </div>
-        <p style={{ color: "var(--text-muted)", fontSize: 12.5, margin: "0 0 12px" }}>
-          {evMode === "overnight"
-            ? "Ranked by high, stable 22:00–06:00 SGT residential occupancy, night parking eligibility, shelter, and lot capacity (ideal for AC slow chargers)."
-            : "Ranked by high 08:00–19:00 SGT occupancy volatility (vehicle turnover) and daytime demand (ideal for DC fast chargers near hubs)."}
-        </p>
-
-        <div style={{ overflowX: "auto" }}>
-          <table className="data-table num">
-            <thead>
-              <tr>
-                <th>Carpark</th>
-                <th>Facility</th>
-                <th>Capacity</th>
-                <th>{evMode === "overnight" ? "Overnight Occ (22h–06h)" : "Daytime Turnover (Std Dev)"}</th>
-                <th>Readiness</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(evMode === "overnight" ? ev.overnight_slow_candidates : ev.daytime_fast_candidates).map((r: any) => (
-                <tr
-                  key={r.carpark_number}
-                  style={{ cursor: "pointer" }}
-                  onClick={() => onOpenCarpark(r.carpark_number)}
-                >
-                  <td>
-                    <strong>{r.carpark_number}</strong>
-                    <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{r.address}</div>
-                  </td>
-                  <td style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{r.car_park_type}</td>
-                  <td>{r.total_lots} lots</td>
-                  <td style={{ color: "var(--avail-high)", fontWeight: 700 }}>
-                    {evMode === "overnight"
-                      ? `${r.overnight_occ_pct}% (±${r.overnight_std_pp} pp)`
-                      : `±${r.daytime_turnover_std_pp} pp (${r.daytime_occ_pct}% avg)`}
-                  </td>
-                  <td>
-                    <span className="pill pill-lime">{r.readiness_score} / 100</span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      {/* 4. B2G Land Capacity Audit + Dynamic Surge-Pricing Spillover Pairs */}
-      <div className="two-col">
-        <section className="pa-card">
-          <div className="pa-card-title">
-            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <Building2 size={16} color="#38BDF8" /> Land Capacity Audit ({data.history_hours_analyzed}h Window)
-            </span>
-            <SlidingSegmentGroup
-              activeKey={auditMode}
-              tone={auditMode === "bottlenecks" ? "violet" : "lime"}
-              className="segmented"
-              role="group"
-              aria-label="Land capacity audit view"
-            >
-              <SlidingSegmentButton
-                slideKey="underutilized"
-                className={`seg-btn ${auditMode === "underutilized" ? "active-now" : ""}`}
-                onClick={() => setAuditMode("underutilized")}
-              >
-                Under-utilized ({land.underutilized_count})
-              </SlidingSegmentButton>
-              <SlidingSegmentButton
-                slideKey="bottlenecks"
-                className={`seg-btn ${auditMode === "bottlenecks" ? "active-forecast" : ""}`}
-                onClick={() => setAuditMode("bottlenecks")}
-              >
-                Bottlenecks ({land.chronic_bottleneck_count})
-              </SlidingSegmentButton>
-            </SlidingSegmentGroup>
-          </div>
-          <p style={{ color: "var(--text-muted)", fontSize: 12, margin: "0 0 10px" }}>
-            {auditMode === "underutilized"
-              ? "7-day peak occupancy ≤45% (prioritizing open-air surface lots for green space, housing, or EV hub repurposing)."
-              : "Highest share of hours ≥90% saturated over the past 7 days (priority for spillover routing or capacity relief)."}
-          </p>
-          <div style={{ overflowX: "auto" }}>
-            <table className="data-table num">
-              <thead>
-                <tr>
-                  <th>Carpark</th>
-                  <th>Avg / Peak Occ</th>
-                  <th>{auditMode === "underutilized" ? "Idle at Peak" : "Hours ≥90%"}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(auditMode === "underutilized" ? land.underutilized_candidates : land.chronic_bottlenecks)
-                  .slice(0, 8)
-                  .map((r: any) => (
+                  {visibleEvRows.map((r: any) => (
                     <tr
                       key={r.carpark_number}
                       style={{ cursor: "pointer" }}
@@ -574,272 +598,345 @@ export function UrbanPlannerPanel({ onOpenCarpark }: Props) {
                     >
                       <td>
                         <strong>{r.carpark_number}</strong>
-                        <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                          {r.address} · {r.car_park_type}
-                        </div>
+                        <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{r.address}</div>
                       </td>
-                      <td>
-                        {r.avg_occ_pct}% / <strong>{r.peak_occ_pct}%</strong>
+                      <td style={{ fontSize: 11.5, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
+                        {shortFacilityType(r.car_park_type)}
                       </td>
-                      <td
-                        style={{
-                          fontWeight: 700,
-                          color: auditMode === "underutilized" ? "var(--avail-high)" : "var(--avail-low)",
-                        }}
-                      >
-                        {auditMode === "underutilized"
-                          ? `${r.idle_lots_at_peak} / ${r.total_lots} lots`
-                          : `${r.pct_hours_above_90}%`}
+                      <td style={{ whiteSpace: "nowrap" }}>{r.total_lots} lots</td>
+                      <td style={{ color: "var(--avail-high)", fontWeight: 700, whiteSpace: "nowrap" }}>
+                        {evMode === "overnight"
+                          ? `${r.overnight_occ_pct}% (±${r.overnight_std_pp} pp)`
+                          : `±${r.daytime_turnover_std_pp} pp (${r.daytime_occ_pct}% avg)`}
+                      </td>
+                      <td style={{ fontWeight: 700, color: "var(--accent)", whiteSpace: "nowrap" }}>
+                        {r.readiness_score} / 100
                       </td>
                     </tr>
                   ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        {/* Dynamic Surge-Pricing & Spillover Relief Opportunities */}
-        <section className="pa-card">
-          <div className="pa-card-title">
-            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <ArrowRight size={16} color="#A78BFA" /> Dynamic Pricing &amp; Spillover Relief (+1h ML)
-            </span>
-            <span className="pill pill-forecast">{data.surge_pricing_candidates.length} live pairs</span>
-          </div>
-          <p style={{ color: "var(--text-muted)", fontSize: 12, margin: "0 0 10px" }}>
-            Carparks forecast to exceed 85% occupancy in +1h that sit within 600 m of an under-loaded relief carpark
-            (&le;65% predicted) — actionable targets for demand-based pricing or Park-and-Ride nudges.
-          </p>
-          {data.surge_pricing_candidates.length > 0 ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-              {data.surge_pricing_candidates.slice(0, 7).map((pair) => (
-                <div
-                  key={`${pair.congested_id}-${pair.relief_id}`}
-                  className="num"
-                  style={{
-                    padding: "9px 11px",
-                    borderRadius: "var(--radius-sm)",
-                    background: "var(--bg)",
-                    border: "1px solid var(--border)",
-                    fontSize: 12,
-                  }}
+                </tbody>
+              </table>
+            </div>
+            {evRows.length > 6 && (
+              <div style={{ marginTop: 10, textAlign: "right" }}>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  style={{ fontSize: 12 }}
+                  onClick={() => setShowAllEv((v) => !v)}
                 >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                    <div>
-                      <button
-                        type="button"
-                        className="btn-ghost"
-                        style={{ padding: 0, fontWeight: 700, color: "var(--avail-low)" }}
-                        onClick={() => onOpenCarpark(pair.congested_id)}
+                  {showAllEv ? "Show top 6" : `Show all ${evRows.length} candidates`}
+                </button>
+              </div>
+            )}
+          </section>
+
+          {/* Land Capacity Audit */}
+          <section className="pa-card">
+            <div className="pa-card-title">
+              <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Building2 size={16} color="#38BDF8" /> Land Capacity Audit ({data.history_hours_analyzed}h Window)
+              </span>
+              <SlidingSegmentGroup
+                activeKey={auditMode}
+                tone={auditMode === "bottlenecks" ? "violet" : "lime"}
+                className="segmented"
+                role="group"
+                aria-label="Land capacity audit view"
+              >
+                <SlidingSegmentButton
+                  slideKey="underutilized"
+                  className={`seg-btn ${auditMode === "underutilized" ? "active-now" : ""}`}
+                  onClick={() => setAuditMode("underutilized")}
+                >
+                  Under-utilized ({land.underutilized_count})
+                </SlidingSegmentButton>
+                <SlidingSegmentButton
+                  slideKey="bottlenecks"
+                  className={`seg-btn ${auditMode === "bottlenecks" ? "active-forecast" : ""}`}
+                  onClick={() => setAuditMode("bottlenecks")}
+                >
+                  Bottlenecks ({land.chronic_bottleneck_count})
+                </SlidingSegmentButton>
+              </SlidingSegmentGroup>
+            </div>
+            <p style={{ color: "var(--text-muted)", fontSize: 12, margin: "0 0 10px" }}>
+              {auditMode === "underutilized"
+                ? "7-day peak occupancy ≤45% (surface lots suited for green space, housing, or EV hub repurposing)."
+                : "Highest share of hours ≥90% saturated over the past 7 days (priority for spillover routing)."}
+            </p>
+            <div className="table-scroll">
+              <table className="data-table num">
+                <thead>
+                  <tr>
+                    <th>Carpark</th>
+                    <th>Type</th>
+                    <th>Avg / Peak Occ</th>
+                    <th>{auditMode === "underutilized" ? "Idle at Peak" : "Hours ≥90%"}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(auditMode === "underutilized" ? land.underutilized_candidates : land.chronic_bottlenecks)
+                    .slice(0, 8)
+                    .map((r: any) => (
+                      <tr
+                        key={r.carpark_number}
+                        style={{ cursor: "pointer" }}
+                        onClick={() => onOpenCarpark(r.carpark_number)}
                       >
-                        {pair.congested_id} ({pair.congested_pred_occ_pct}%)
-                      </button>
-                      {" → "}
-                      <button
-                        type="button"
-                        className="btn-ghost"
-                        style={{ padding: 0, fontWeight: 700, color: "var(--avail-high)" }}
-                        onClick={() => onOpenCarpark(pair.relief_id)}
-                      >
-                        {pair.relief_id} ({pair.relief_pred_occ_pct}%)
-                      </button>
-                    </div>
-                    <span className="pill pill-lime">
-                      -{pair.occ_gap_pp} pp · {pair.distance_m}m
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>
-                    Divert to {pair.relief_address} ({pair.relief_pred_avail} est. free lots in +1h)
-                  </div>
+                        <td>
+                          <strong>{r.carpark_number}</strong>
+                          <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{r.address}</div>
+                        </td>
+                        <td style={{ fontSize: 11.5, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
+                          {shortFacilityType(r.car_park_type)}
+                        </td>
+                        <td style={{ whiteSpace: "nowrap" }}>
+                          {r.avg_occ_pct}% / <strong>{r.peak_occ_pct}%</strong>
+                        </td>
+                        <td
+                          style={{
+                            fontWeight: 700,
+                            whiteSpace: "nowrap",
+                            color: auditMode === "underutilized" ? "var(--avail-high)" : "var(--avail-low)",
+                          }}
+                        >
+                          {auditMode === "underutilized"
+                            ? `${r.idle_lots_at_peak} / ${r.total_lots} lots`
+                            : `${r.pct_hours_above_90}%`}
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      )}
+
+      {section === "policy" && (
+        <>
+          {/* Cruising-Time & CO2 Impact Policy Scenario Simulator */}
+          <section className="pa-card">
+            <div className="pa-card-title">
+              <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Leaf size={16} color="#4ADE80" /> Cruising Traffic &amp; CO&#8322; Impact Simulator
+              </span>
+              <span className="muted-meta-inline num">
+                Anchored on {corr.near_full_carparks_now} sites &ge;85% full now
+              </span>
+            </div>
+
+            <div className="three-col" style={{ marginBottom: 16 }}>
+              <label style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                  <span>Diverted trips / site / day</span>
+                  <strong className="num" style={{ color: "var(--text)" }}>{tripsPerSitePerDay}</strong>
                 </div>
-              ))}
+                <input
+                  type="range"
+                  min={5}
+                  max={60}
+                  step={1}
+                  value={tripsPerSitePerDay}
+                  onChange={(e) => setTripsPerSitePerDay(Number(e.target.value))}
+                  style={{ width: "100%", accentColor: "#BEF264" }}
+                />
+              </label>
+              <label style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                  <span>Cruising minutes saved / trip</span>
+                  <strong className="num" style={{ color: "var(--text)" }}>{cruisingMinSaved} min</strong>
+                </div>
+                <input
+                  type="range"
+                  min={2}
+                  max={12}
+                  step={1}
+                  value={cruisingMinSaved}
+                  onChange={(e) => setCruisingMinSaved(Number(e.target.value))}
+                  style={{ width: "100%", accentColor: "#BEF264" }}
+                />
+              </label>
+              <label style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                  <span>Vehicle emission factor</span>
+                  <strong className="num" style={{ color: "var(--text)" }}>{emissionGPerKm} g/km</strong>
+                </div>
+                <input
+                  type="range"
+                  min={90}
+                  max={200}
+                  step={5}
+                  value={emissionGPerKm}
+                  onChange={(e) => setEmissionGPerKm(Number(e.target.value))}
+                  style={{ width: "100%", accentColor: "#BEF264" }}
+                />
+              </label>
             </div>
-          ) : (
-            <div style={{ color: "var(--text-muted)", fontSize: 12.5 }}>
-              No ≥22 pp spillover imbalances forecast within 600 m right now.
-            </div>
-          )}
-        </section>
-      </div>
 
-      {/* 5. B2B Commercial Fleet Summary + HDB IoT Sensor Maintenance Queue (CSV Export) */}
-      <section className="pa-card">
-        <div className="pa-card-title">
-          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <Wrench size={16} color="#FBBF24" /> HDB IoT Sensor Maintenance Queue &amp; Commercial Fleet Capacity
-          </span>
-          <button
-            type="button"
-            className="btn-secondary"
-            style={{ padding: "5px 10px", fontSize: 12 }}
-            onClick={handleExportMaintenanceCsv}
-            disabled={data.iot_maintenance_queue.length === 0}
-          >
-            <Download size={13} /> Export Maintenance CSV ({data.iot_maintenance_queue.length})
-          </button>
-        </div>
-
-        <div className="three-col num" style={{ marginBottom: 14 }}>
-          <div className="kpi-box">
-            <div className="kpi-label" style={{ display: "flex", alignItems: "center", gap: 5 }}>
-              <Bike size={13} color="#BEF264" /> Motorcycle (Y) Fleet
+            <div className="three-col num">
+              <div className="kpi-box">
+                <div className="kpi-label">Daily Cruising Time Saved</div>
+                <div className="kpi-value" style={{ color: "var(--accent)" }}>
+                  {Math.round(dailyCruisingHoursSaved).toLocaleString()} hrs
+                </div>
+                <div className="kpi-sub">{dailyDivertedTrips.toLocaleString()} diverted arrivals/day</div>
+              </div>
+              <div className="kpi-box">
+                <div className="kpi-label">Daily Distance Avoided</div>
+                <div className="kpi-value" style={{ color: "var(--historical)" }}>
+                  {Math.round(dailyKmAvoided).toLocaleString()} km
+                </div>
+                <div className="kpi-sub">At 15 km/h estate search speed</div>
+              </div>
+              <div className="kpi-box">
+                <div className="kpi-label">Estimated CO&#8322; Avoided</div>
+                <div className="kpi-value" style={{ color: "var(--avail-high)" }}>
+                  {Math.round(dailyCo2KgAvoided).toLocaleString()} kg/day
+                </div>
+                <div className="kpi-sub">~{((dailyCo2KgAvoided * 365) / 1000).toFixed(1)} tonnes/yr</div>
+              </div>
             </div>
-            <div className="kpi-value" style={{ fontSize: 20 }}>
-              {fleet.motorcycle_available_lots.toLocaleString()}
-              <span style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500 }}>
-                {" "}
-                / {fleet.motorcycle_total_lots.toLocaleString()} free
+          </section>
+
+          {/* Dynamic Surge-Pricing & Spillover Relief Opportunities */}
+          <section className="pa-card">
+            <div className="pa-card-title">
+              <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <ArrowRight size={16} color="#A78BFA" /> Dynamic Pricing &amp; Spillover Relief (+1h ML)
               </span>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <span className="muted-meta-inline num">
+                  Showing {visiblePairs.length} of {data.surge_pricing_candidates.length} live pairs
+                </span>
+                {data.surge_pricing_candidates.length > 6 && (
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    style={{ padding: "2px 6px", fontSize: 12 }}
+                    onClick={() => setShowAllPairs((v) => !v)}
+                  >
+                    {showAllPairs ? "Show 6" : "Show all"}
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="kpi-sub">{fleet.motorcycle_carparks} carparks reporting live</div>
-          </div>
-          <div className="kpi-box">
-            <div className="kpi-label" style={{ display: "flex", alignItems: "center", gap: 5 }}>
-              <Truck size={13} color="#FBBF24" /> Heavy Vehicle (H) Fleet
-            </div>
-            <div className="kpi-value" style={{ fontSize: 20 }}>
-              {fleet.heavy_available_lots.toLocaleString()}
-              <span style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500 }}>
-                {" "}
-                / {fleet.heavy_total_lots.toLocaleString()} free
-              </span>
-            </div>
-            <div className="kpi-sub">{fleet.heavy_carparks} carparks reporting live</div>
-          </div>
-          <div className="kpi-box">
-            <div className="kpi-label">High-Clearance (&ge;2.15m / Open)</div>
-            <div className="kpi-value" style={{ fontSize: 20, color: "var(--historical)" }}>
-              {fleet.high_clearance_carparks.toLocaleString()}
-            </div>
-            <div className="kpi-sub">Van &amp; commercial delivery accessible</div>
-          </div>
-        </div>
+            <p style={{ color: "var(--text-muted)", fontSize: 12, margin: "0 0 12px" }}>
+              Carparks forecast to exceed 85% occupancy in +1h within 600 m of an under-loaded relief carpark (&le;65% predicted).
+            </p>
+            {visiblePairs.length > 0 ? (
+              <div className="two-col" style={{ gap: 10 }}>
+                {visiblePairs.map((pair) => (
+                  <div
+                    key={`${pair.congested_id}-${pair.relief_id}`}
+                    className="num"
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: "var(--radius-sm)",
+                      background: "var(--bg)",
+                      border: "1px solid var(--border)",
+                      fontSize: 12,
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                      <div>
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          style={{ padding: 0, fontWeight: 700, color: "var(--avail-low)" }}
+                          onClick={() => onOpenCarpark(pair.congested_id)}
+                        >
+                          {pair.congested_id} ({pair.congested_pred_occ_pct}%)
+                        </button>
+                        {" → "}
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          style={{ padding: 0, fontWeight: 700, color: "var(--avail-high)" }}
+                          onClick={() => onOpenCarpark(pair.relief_id)}
+                        >
+                          {pair.relief_id} ({pair.relief_pred_occ_pct}%)
+                        </button>
+                      </div>
+                      <span className="pill pill-lime">
+                        -{pair.occ_gap_pp} pp · {pair.distance_m}m
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 3 }}>
+                      Divert to {pair.relief_address} ({pair.relief_pred_avail} est. free lots in +1h)
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div style={{ color: "var(--text-muted)", fontSize: 12.5 }}>
+                No &ge;22 pp spillover imbalances forecast within 600 m right now.
+              </div>
+            )}
+          </section>
 
-        <div style={{ overflowX: "auto", maxHeight: 240, overflowY: "auto" }}>
-          <table className="data-table num">
-            <thead>
-              <tr>
-                <th>Carpark</th>
-                <th>Fault Type</th>
-                <th>Stuck Duration</th>
-                <th>Reported Lots</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.iot_maintenance_queue.slice(0, 20).map((s) => (
-                <tr
-                  key={s.carpark_number}
-                  style={{ cursor: "pointer" }}
-                  onClick={() => onOpenCarpark(s.carpark_number)}
+          {/* Collapsible IoT Sensor Maintenance CSV Export (No Nested Scrollbar) */}
+          <details className="pa-accordion">
+            <summary>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                <Wrench size={15} color="#FBBF24" /> HDB IoT Sensor Maintenance Queue ({data.iot_maintenance_queue.length})
+              </span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ padding: "4px 9px", fontSize: 11.5 }}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    handleExportMaintenanceCsv();
+                  }}
+                  disabled={data.iot_maintenance_queue.length === 0}
                 >
-                  <td>
-                    <strong>{s.carpark_number}</strong>
-                    <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{s.address}</div>
-                  </td>
-                  <td>
-                    <span className={`pill ${s.flag === "constant_full" ? "pill-low" : "pill-mod"}`}>
-                      {s.flag === "constant_full" ? "Stuck at 0 free" : "Stuck at 0% occ"}
-                    </span>
-                  </td>
-                  <td>{s.observed_hours_checked}h zero variance</td>
-                  <td>
-                    {s.lots_available ?? "—"} / {s.total_lots ?? "—"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+                  <Download size={12} /> Export CSV
+                </button>
+                <ChevronDown size={15} color="var(--text-muted)" />
+              </span>
+            </summary>
 
-      {/* 6. Transparent Cruising-Time & CO2 Impact Policy Scenario Simulator */}
-      <section className="pa-card">
-        <div className="pa-card-title">
-          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <Leaf size={16} color="#4ADE80" /> Cruising Traffic &amp; CO&#8322; Impact Simulator
-          </span>
-          <span className="pill">Scenario Estimator · Adjustable Assumptions</span>
-        </div>
-        <p style={{ color: "var(--text-muted)", fontSize: 12.5, margin: "0 0 12px" }}>
-          Transparent policy estimate anchored on the{" "}
-          <strong className="num" style={{ color: "var(--text)" }}>
-            {corr.near_full_carparks_now}
-          </strong>{" "}
-          HDB carparks currently &ge;85% full across Singapore (assuming 15 km/h average estate cruising speed).
-        </p>
-
-        <div className="three-col" style={{ marginBottom: 14 }}>
-          <label style={{ fontSize: 12, color: "var(--text-muted)" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-              <span>Diverted trips / site / day</span>
-              <strong className="num" style={{ color: "var(--text)" }}>{tripsPerSitePerDay}</strong>
+            <div className="table-scroll">
+              <table className="data-table num">
+                <thead>
+                  <tr>
+                    <th>Carpark</th>
+                    <th>Fault Type</th>
+                    <th>Window</th>
+                    <th>Reported Lots</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.iot_maintenance_queue.slice(0, 20).map((s) => (
+                    <tr
+                      key={s.carpark_number}
+                      style={{ cursor: "pointer" }}
+                      onClick={() => onOpenCarpark(s.carpark_number)}
+                    >
+                      <td>
+                        <strong>{s.carpark_number}</strong>
+                        <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{s.address}</div>
+                      </td>
+                      <td>
+                        <span className={`pill ${s.flag === "constant_full" ? "pill-low" : "pill-mod"}`}>
+                          {s.flag === "constant_full" ? "Stuck full" : "Stuck empty"}
+                        </span>
+                      </td>
+                      <td style={{ whiteSpace: "nowrap" }}>{s.observed_hours_checked}h flat</td>
+                      <td style={{ whiteSpace: "nowrap" }}>
+                        {s.lots_available ?? "-"} / {s.total_lots ?? "-"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-            <input
-              type="range"
-              min={5}
-              max={60}
-              step={1}
-              value={tripsPerSitePerDay}
-              onChange={(e) => setTripsPerSitePerDay(Number(e.target.value))}
-              style={{ width: "100%", accentColor: "#BEF264" }}
-            />
-          </label>
-          <label style={{ fontSize: 12, color: "var(--text-muted)" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-              <span>Cruising minutes saved / trip</span>
-              <strong className="num" style={{ color: "var(--text)" }}>{cruisingMinSaved} min</strong>
-            </div>
-            <input
-              type="range"
-              min={2}
-              max={12}
-              step={1}
-              value={cruisingMinSaved}
-              onChange={(e) => setCruisingMinSaved(Number(e.target.value))}
-              style={{ width: "100%", accentColor: "#BEF264" }}
-            />
-          </label>
-          <label style={{ fontSize: 12, color: "var(--text-muted)" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-              <span>Vehicle emission factor</span>
-              <strong className="num" style={{ color: "var(--text)" }}>{emissionGPerKm} g/km</strong>
-            </div>
-            <input
-              type="range"
-              min={90}
-              max={200}
-              step={5}
-              value={emissionGPerKm}
-              onChange={(e) => setEmissionGPerKm(Number(e.target.value))}
-              style={{ width: "100%", accentColor: "#BEF264" }}
-            />
-          </label>
-        </div>
-
-        <div className="three-col num">
-          <div className="kpi-box">
-            <div className="kpi-label">Daily Cruising Time Saved</div>
-            <div className="kpi-value" style={{ color: "var(--accent)" }}>
-              {Math.round(dailyCruisingHoursSaved).toLocaleString()} hrs
-            </div>
-            <div className="kpi-sub">{dailyDivertedTrips.toLocaleString()} diverted arrivals/day</div>
-          </div>
-          <div className="kpi-box">
-            <div className="kpi-label">Daily Cruising Distance Avoided</div>
-            <div className="kpi-value" style={{ color: "var(--historical)" }}>
-              {Math.round(dailyKmAvoided).toLocaleString()} km
-            </div>
-            <div className="kpi-sub">At 15 km/h estate search speed</div>
-          </div>
-          <div className="kpi-box">
-            <div className="kpi-label">Estimated CO&#8322; Avoided</div>
-            <div className="kpi-value" style={{ color: "var(--avail-high)" }}>
-              {Math.round(dailyCo2KgAvoided).toLocaleString()} kg/day
-            </div>
-            <div className="kpi-sub">~{((dailyCo2KgAvoided * 365) / 1000).toFixed(1)} tonnes CO&#8322;/yr</div>
-          </div>
-        </div>
-      </section>
+          </details>
+        </>
+      )}
     </>
   );
 }

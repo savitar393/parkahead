@@ -83,6 +83,31 @@ export function resolveObservedCarparks(
   );
 }
 
+export function resolveDriftSummaryLabel(
+  drift: ModelHealthResponse["drift_report"] | null | undefined
+): { label: string; level: HealthLevel } {
+  if (!drift) return { label: "Checking gate", level: "standby" };
+  if (drift.retrain_recommended) {
+    return { label: "Retrain flagged", level: "critical" };
+  }
+  const predPsi = drift.prediction_drift?.psi;
+  const completenessPct =
+    typeof drift.feature_completeness_ratio === "number"
+      ? drift.feature_completeness_ratio * 100
+      : null;
+  if (
+    (drift.priority_tier && drift.priority_tier !== "none") ||
+    (typeof predPsi === "number" && predPsi >= 0.15) ||
+    (completenessPct !== null && completenessPct < 95)
+  ) {
+    return {
+      label: drift.cooldown?.in_cooldown ? "Cooldown watch" : "Drift warning",
+      level: "warning",
+    };
+  }
+  return { label: "Drift gate clear", level: "healthy" };
+}
+
 export function buildSubsystemChecks(params: {
   health: HealthResponse | null;
   summary: SummaryResponse | null;
@@ -93,7 +118,7 @@ export function buildSubsystemChecks(params: {
   const { health, summary, modelHealth, traffic, nowMs = Date.now() } = params;
   const checks: SubsystemCheck[] = [];
 
-  // 1. Live HDB Availability Ingest (5m Timer -> ADLS Bronze)
+  // 1. Live HDB Availability Ingest (5m Timer → ADLS Bronze)
   const feedAge = resolveFeedAgeSeconds(health, summary, nowMs);
   const observedCp = resolveObservedCarparks(health, summary);
   const liveAvailable =
@@ -116,12 +141,12 @@ export function buildSubsystemChecks(params: {
   checks.push({
     id: "hdb-ingest",
     subsystem: "Live HDB Availability Ingest",
-    component: "Azure Functions Timer (5m) -> ADLS Bronze",
+    component: "Azure Functions Timer (5m) → ADLS Bronze",
     metric:
       observedCp > 0
-        ? `${observedCp.toLocaleString()} carparks · age ${formatAgeSeconds(feedAge)}`
+        ? `${observedCp.toLocaleString()} sites · age ${formatAgeSeconds(feedAge)}`
         : "Waiting for telemetry",
-    slaTarget: "Age <= 10m · >= 1,800 carparks",
+    slaTarget: "Age ≤ 10m · ≥ 1,800 sites",
     state: ingestState,
     stateLabel: ingestLabel,
   });
@@ -152,17 +177,17 @@ export function buildSubsystemChecks(params: {
   checks.push({
     id: "silver-serving",
     subsystem: "Event-Driven Silver & Serving",
-    component: "Event Grid -> Storage Queue -> 169h Cache",
+    component: "Event Grid → Storage Queue → 169h Cache",
     metric:
       slots24 > 0
         ? `${slots24}/24h slots · ${minCp24.toLocaleString()}–${maxCp24.toLocaleString()} cp/hr`
         : "No 24h series",
-    slaTarget: ">= 23/24h continuous slots",
+    slaTarget: "≥ 23/24h continuous slots",
     state: pipelineState,
     stateLabel: pipelineLabel,
   });
 
-  // 3. Hourly ML Batch Inference (Car C)
+  // 3. Hourly ML Inference (Car C)
   const fcHealth = health?.forecast;
   const fcSummary = summary?.forecast_summary;
   const scoredCount =
@@ -201,27 +226,32 @@ export function buildSubsystemChecks(params: {
       scoredCount > 0
         ? `${scoredCount.toLocaleString()} scored · ${horizons}${hasBands ? " · P10–P90" : ""}`
         : "No active batch forecast",
-    slaTarget: "Active slot · >= 1,800 scored",
+    slaTarget: "Active · ≥ 1,800 scored",
     state: fcState,
     stateLabel: fcLabel,
   });
 
-  // 4. Multi-Vehicle Auxiliary Scoring (Motorcycle Y & Heavy H)
+  // 4. Multi-Vehicle Auxiliary Scoring (Motorcycle Y & Heavy H dynamic cohorts)
   const auxTypes = modelHealth?.aux_models?.lot_types;
   const moto = auxTypes?.Y;
   const heavy = auxTypes?.H;
   const motoScored = moto?.live_scored_count ?? 0;
-  const motoTotal = moto?.live_total_carparks ?? moto?.cohort_size ?? 0;
+  const motoCohort = moto?.cohort_size ?? moto?.live_total_carparks ?? 0;
   const heavyScored = heavy?.live_scored_count ?? 0;
-  const heavyTotal = heavy?.live_total_carparks ?? heavy?.cohort_size ?? 0;
+  const heavyCohort = heavy?.cohort_size ?? heavy?.live_total_carparks ?? 0;
 
   let auxState: HealthLevel = "standby";
   let auxLabel = "Standby";
   if (auxTypes && (moto || heavy)) {
-    if (motoScored > 0 && heavyScored > 0) {
+    const motoOk = motoCohort > 0 && motoScored >= motoCohort;
+    const heavyOk = heavyCohort > 0 && heavyScored >= heavyCohort;
+    if (motoOk && heavyOk) {
       auxState = "healthy";
       auxLabel = "Healthy";
-    } else if (moto || heavy) {
+    } else if (motoScored > 0 || heavyScored > 0) {
+      auxState = "warning";
+      auxLabel = "Partial Cohort";
+    } else {
       auxState = "warning";
       auxLabel = "Warming Up";
     }
@@ -232,9 +262,9 @@ export function buildSubsystemChecks(params: {
     component: "Dedicated LightGBM Moto & Heavy Models",
     metric:
       moto || heavy
-        ? `Moto Y: ${motoScored}/${motoTotal} · Heavy H: ${heavyScored}/${heavyTotal}`
+        ? `Y: ${motoScored}/${motoCohort} dynamic · H: ${heavyScored}/${heavyCohort} dynamic`
         : "Awaiting aux registry",
-    slaTarget: "Live hourly scoring (Y & H)",
+    slaTarget: "100% dynamic cohort",
     state: auxState,
     stateLabel: auxLabel,
   });
@@ -247,37 +277,29 @@ export function buildSubsystemChecks(params: {
       ? drift.feature_completeness_ratio * 100
       : null;
   const evalHours = drift?.performance?.evaluated_hours ?? 0;
+  const driftSummary = resolveDriftSummaryLabel(drift);
 
-  let driftState: HealthLevel = "standby";
-  let driftLabel = "Standby";
-  if (drift) {
-    if (drift.retrain_recommended) {
-      driftState = "critical";
-      driftLabel = "Retrain Flagged";
-    } else if (
-      (drift.priority_tier && drift.priority_tier !== "none") ||
-      (typeof predPsi === "number" && predPsi >= 0.15) ||
-      (completenessPct !== null && completenessPct < 95)
-    ) {
-      driftState = "warning";
-      driftLabel = drift.cooldown?.in_cooldown ? "Cooldown Watch" : "Drift Warning";
-    } else {
-      driftState = "healthy";
-      driftLabel = "All Tiers Clear";
-    }
-  }
   checks.push({
     id: "drift-gate",
     subsystem: "Closed-Loop 3-Tier Drift Gate",
     component: "ADLS Drift Monitor + ADF Daily Gate",
     metric: drift
-      ? `Pred PSI ${typeof predPsi === "number" ? predPsi.toFixed(3) : "—"} · ${
-          completenessPct !== null ? `${completenessPct.toFixed(1)}%` : "—"
-        } complete · ${evalHours}h live`
+      ? `PSI ${typeof predPsi === "number" ? predPsi.toFixed(3) : "-"} · ${
+          completenessPct !== null ? `${completenessPct.toFixed(1)}%` : "-"
+        } complete · ${evalHours}h`
       : "No drift report loaded",
-    slaTarget: "No retrain · PSI < 0.20 · >= 95%",
-    state: driftState,
-    stateLabel: driftLabel,
+    slaTarget: "PSI < 0.20 · ≥ 95% complete",
+    state: driftSummary.level,
+    stateLabel:
+      driftSummary.level === "healthy"
+        ? "All Tiers Clear"
+        : driftSummary.label === "Cooldown watch"
+        ? "Cooldown Watch"
+        : driftSummary.label === "Retrain flagged"
+        ? "Retrain Flagged"
+        : driftSummary.label === "Drift warning"
+        ? "Drift Warning"
+        : "Standby",
   });
 
   // 6. NEA Rainfall Enrichment Feed
@@ -297,13 +319,13 @@ export function buildSubsystemChecks(params: {
   checks.push({
     id: "nea-weather",
     subsystem: "NEA Rainfall Enrichment Feed",
-    component: "data.gov.sg Rainfall -> Serving Cache",
+    component: "data.gov.sg Rainfall → Serving Cache",
     metric: weather
-      ? `${weather.station_count ?? 0} stations · ${weather.rainfall_island_mean_mm.toFixed(1)} mm/h (${
+      ? `${weather.station_count ?? 0} stn · ${weather.rainfall_island_mean_mm.toFixed(1)} mm/h (${
           weather.is_raining ? "Rain" : "Dry"
         })`
       : "Weather cache unavailable",
-    slaTarget: "Active feed · age <= 30m",
+    slaTarget: "Active · age ≤ 30m",
     state: weatherState,
     stateLabel: weatherLabel,
   });
@@ -329,17 +351,17 @@ export function buildSubsystemChecks(params: {
   }
   checks.push({
     id: "lta-traffic",
-    subsystem: "LTA DataMall Traffic & Taxi Feed",
-    component: "Speedbands v3 + Incidents -> Bronze/Serving",
+    subsystem: "LTA DataMall Traffic & Taxi",
+    component: "Speedbands v3 + Incidents → Serving",
     metric:
       traffic && traffic.lta_enabled
         ? `${traffic.sampled_links.toLocaleString()} links · ${
-            traffic.overall_avg_kmh !== null ? `${traffic.overall_avg_kmh.toFixed(1)} km/h` : "—"
-          } · ${traffic.incidents_count} incidents`
+            traffic.overall_avg_kmh !== null ? `${traffic.overall_avg_kmh.toFixed(1)} km/h` : "-"
+          } · ${traffic.incidents_count} inc.`
         : traffic
         ? "LTA feed not configured"
         : "Loading traffic telemetry",
-    slaTarget: "Enabled · age <= 30m",
+    slaTarget: "Enabled · age ≤ 30m",
     state: trafficState,
     stateLabel: trafficLabel,
   });
@@ -373,7 +395,7 @@ export function buildSubsystemChecks(params: {
       dq && observedCp > 0 && okPct !== null
         ? `${okSensors.toLocaleString()} ok (${okPct.toFixed(1)}%) · ${stuckFull} full · ${stuckEmpty} empty`
         : "Waiting for 72h quality audit",
-    slaTarget: ">= 95% dynamic sensors",
+    slaTarget: "≥ 95% dynamic sensors",
     state: dqState,
     stateLabel: dqLabel,
   });

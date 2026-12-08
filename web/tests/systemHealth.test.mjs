@@ -181,3 +181,28 @@ test("handles null loading telemetry cleanly as standby", () => {
   assert.equal(overall.level, "standby");
   assert.equal(overall.standbyCount, 8);
 });
+
+test("keeps KPI drift label consistent with SLA table during 48h cooldown", () => {
+  const payload = makeHealthyPayload();
+  payload.modelHealth.drift_report.priority_tier = "tier1_performance";
+  payload.modelHealth.drift_report.cooldown.in_cooldown = true;
+  const label = sh.resolveDriftSummaryLabel(payload.modelHealth.drift_report);
+  const checks = sh.buildSubsystemChecks(payload);
+  assert.equal(label.label, "Cooldown watch");
+  assert.equal(label.level, "warning");
+  assert.equal(checks.find((c) => c.id === "drift-gate").stateLabel, "Cooldown Watch");
+});
+
+test("evaluates auxiliary Y/H health against trained dynamic cohort size", () => {
+  const payload = makeHealthyPayload();
+  payload.modelHealth.aux_models.lot_types = {
+    Y: { live_scored_count: 11, live_total_carparks: 206, cohort_size: 10 },
+    H: { live_scored_count: 4, live_total_carparks: 207, cohort_size: 4 },
+  };
+  const okChecks = sh.buildSubsystemChecks(payload);
+  assert.equal(okChecks.find((c) => c.id === "ml-inference-aux").state, "healthy");
+
+  payload.modelHealth.aux_models.lot_types.Y.live_scored_count = 3;
+  const partialChecks = sh.buildSubsystemChecks(payload);
+  assert.equal(partialChecks.find((c) => c.id === "ml-inference-aux").state, "warning");
+});

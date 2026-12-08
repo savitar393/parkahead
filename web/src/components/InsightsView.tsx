@@ -4,7 +4,7 @@ import {
   AlertTriangle,
   BarChart3,
   Building2,
-  Calendar,
+  ChevronDown,
   Cpu,
   Info,
   Layers,
@@ -28,16 +28,18 @@ import {
 import { AnimatePresence, motion } from "framer-motion";
 import {
   api,
+  getStoredAuthSession,
   type AdminUsersResponse,
   type HealthResponse,
   type ModelHealthResponse,
   type SummaryResponse,
   type TrafficLiveResponse,
 } from "../api";
-import { formatSgtHour, formatSgtShort } from "../utils/parking";
+import { formatSgtShort } from "../utils/parking";
 import {
   buildSubsystemChecks,
   computeOverallHealth,
+  resolveDriftSummaryLabel,
   type HealthLevel,
 } from "../utils/systemHealth";
 import {
@@ -58,25 +60,32 @@ interface Props {
 const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const DAY_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-function freeHeatColor(freePct: number): string {
-  if (freePct >= 68) return "#15803d";
-  if (freePct >= 58) return "#0f766e";
-  if (freePct >= 50) return "#0369a1";
-  if (freePct >= 44) return "#b45309";
+function freeHeatColor(roundedFreePct: number): string {
+  if (roundedFreePct >= 68) return "#15803d";
+  if (roundedFreePct >= 58) return "#0f766e";
+  if (roundedFreePct >= 50) return "#0369a1";
+  if (roundedFreePct >= 44) return "#b45309";
   return "#be123c";
 }
 
-function formatPriorityTier(tier?: string): { label: string; cls: string } {
-  switch (tier) {
-    case "tier1_performance":
-      return { label: "Tier 1: Performance", cls: "pill-low" };
-    case "tier2_distribution_drift":
-      return { label: "Tier 2: Distribution Drift", cls: "pill-mod" };
-    case "tier3_scheduled_freshness":
-      return { label: "Tier 3: Freshness", cls: "pill-forecast" };
-    default:
-      return { label: "All Tiers Clear", cls: "pill-high" };
-  }
+function formatCarparkTypeLabel(raw: string): string {
+  const upper = (raw || "").trim().toUpperCase();
+  if (upper === "MULTI-STOREY CAR PARK") return "Multi-Storey";
+  if (upper === "SURFACE CAR PARK") return "Surface";
+  if (upper === "BASEMENT CAR PARK") return "Basement";
+  if (upper === "COVERED CAR PARK") return "Covered";
+  if (upper === "SURFACE/MULTI-STOREY CAR PARK") return "Surface / MSCP";
+  if (upper === "MECHANISED CAR PARK") return "Mechanised";
+  if (upper === "UNKNOWN" || !upper) return "Other";
+  return raw
+    .toLowerCase()
+    .replace(/\b\w/g, (ch) => ch.toUpperCase())
+    .replace(/ Car Park$/i, "");
+}
+
+function shortVersion(ver: string | null | undefined): string {
+  if (!ver) return "-";
+  return ver.length > 12 ? ver.slice(0, 8) : ver;
 }
 
 function dotColorForLevel(level: HealthLevel): string {
@@ -111,6 +120,9 @@ type InsightSubTab = (typeof INSIGHT_TAB_ORDER)[number];
 export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCore }: Props) {
   const [subTab, setSubTab] = useState<InsightSubTab>("health");
   const [tabDir, setTabDir] = useState<1 | -1>(1);
+  const [refreshToken, setRefreshToken] = useState(0);
+  const [vehicleTab, setVehicleTab] = useState<"C" | "Y" | "H">("C");
+
   const switchSubTab = (next: InsightSubTab) => {
     const prevIdx = INSIGHT_TAB_ORDER.indexOf(subTab);
     const nextIdx = INSIGHT_TAB_ORDER.indexOf(next);
@@ -121,7 +133,6 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
   const [selectedDay, setSelectedDay] = useState(4); // Friday default
   const [selectedHour, setSelectedHour] = useState(18); // 18:00 SGT default
 
-  // Live operational telemetry state (shared between header pulse badge and System Health tab)
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [apiLatencyMs, setApiLatencyMs] = useState<number | null>(null);
   const [traffic, setTraffic] = useState<TrafficLiveResponse | null>(null);
@@ -171,6 +182,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
   }, []);
 
   const handleRefreshAll = useCallback(async () => {
+    setRefreshToken((n) => n + 1);
     await Promise.all([
       loadTelemetry(),
       Promise.resolve(onRefreshCore?.()),
@@ -204,12 +216,12 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
   const gold = summary?.gold_analytics;
 
   const diurnalFreeMap = useMemo(() => {
-    const m = new Map<string, number>();
+    const map = new Map<string, number>();
     for (const cell of gold?.diurnal_profile ?? []) {
       const freePct = Math.max(0, Math.min(100, 100 - Number(cell.avg_occupancy_pct)));
-      m.set(`${cell.day_of_week}-${cell.hour_of_day_sgt}`, freePct);
+      map.set(`${cell.day_of_week}-${cell.hour_of_day_sgt}`, freePct);
     }
-    return m;
+    return map;
   }, [gold]);
 
   const diurnalExtremes = useMemo(() => {
@@ -224,11 +236,14 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
     return { peak, trough };
   }, [gold?.diurnal_profile]);
 
-  const goldUniqueCarparks = useMemo(() => {
-    const rows = gold?.parking_type_summary ?? [];
-    if (!rows.length) return null;
-    return rows.reduce((acc, r) => acc + Number(r.unique_carparks || 0), 0);
-  }, [gold?.parking_type_summary]);
+  const goldTypeChart = useMemo(
+    () =>
+      (gold?.parking_type_summary ?? []).slice(0, 6).map((row) => ({
+        ...row,
+        label: formatCarparkTypeLabel(row.car_park_type),
+      })),
+    [gold?.parking_type_summary]
+  );
 
   const typicalFreeSelected = diurnalFreeMap.get(`${selectedDay}-${selectedHour}`);
 
@@ -241,13 +256,14 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
   const m = modelHealth?.active_model;
   const auxModels = modelHealth?.aux_models;
   const d = modelHealth?.drift_report;
+  const driftStatus = resolveDriftSummaryLabel(d);
   const valModels = m?.validation?.models ?? {};
   const comparisonRows = Object.entries(valModels).map(([key, stats]: [string, any]) => ({
     model: key
-      .replace("hist_gradient_boosting", "HistGB (sklearn)")
-      .replace("gradient_boosting", "HistGB (sklearn)")
+      .replace("hist_gradient_boosting", "HistGB")
+      .replace("gradient_boosting", "HistGB")
       .replace("lightgbm", "LightGBM v2")
-      .replace("weekly_persistence", "Weekly Persistence")
+      .replace("weekly_persistence", "Weekly Persist.")
       .replace("persistence", "Persistence"),
     mae_pp: Number((stats.occupancy_mae_pp ?? 0).toFixed(3)),
     rmse_pp: Number((stats.occupancy_rmse_pp ?? 0).toFixed(3)),
@@ -276,37 +292,35 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
     })
     .filter((x): x is NonNullable<typeof x> => x !== null);
 
+  const selectedAux = vehicleTab === "C" ? null : auxModels?.lot_types?.[vehicleTab] ?? null;
+
   const topGainFeatures = useMemo(() => {
     const raw = m?.feature_importance_gain_pct;
     if (!raw) return [];
     return Object.entries(raw)
       .map(([feature, pct]) => ({ feature, pct: Number(pct) }))
       .sort((a, b) => b.pct - a.pct)
-      .slice(0, 10);
+      .slice(0, 6);
   }, [m?.feature_importance_gain_pct]);
 
   const psiEntries = Object.entries(d?.input_drift?.psi_by_feature ?? {});
   const singleHourPsi = d?.input_drift?.single_hour_psi_by_feature ?? {};
-  const tierBadge = formatPriorityTier(d?.priority_tier);
   const standardUserCount = Math.max(
     0,
     (usersData?.total_users ?? 0) - (usersData?.admin_count ?? 0)
   );
-  const latestCheckedIso =
-    health?.live_data?.source_time_utc ??
-    health?.source_time_utc ??
-    summary?.source_time_utc;
+  const authMode = getStoredAuthSession()?.mode ?? "server";
 
   return (
     <div className="pa-page">
       <div className="pa-container">
-        {/* Clean 2-Row Admin Console Header */}
-        <section className="pa-card insights-header">
+        {/* Clean Borderless Admin Header + Single Global Refresh */}
+        <header className="insights-top-header">
           <div className="insights-header-top">
             <div>
               <h1 style={{ fontSize: 22, fontWeight: 800 }}>Insights &amp; Operations</h1>
-              <p style={{ color: "var(--text-muted)", fontSize: 13.5, margin: "4px 0 0" }}>
-                System SLA monitoring, MLOps drift controls, historical HDB demand, urban analytics, and user access.
+              <p style={{ color: "var(--text-muted)", fontSize: 13, margin: "3px 0 0" }}>
+                System health, MLOps drift controls, historical demand, urban analytics, and access.
               </p>
             </div>
 
@@ -327,20 +341,16 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                 </span>
               </button>
 
-              <span className="pill num" title="Latest HDB live snapshot time">
-                Updated {formatSgtHour(latestCheckedIso)}
-              </span>
-
               <button
                 type="button"
                 className="btn-secondary"
                 onClick={() => void handleRefreshAll()}
-                disabled={loadingTelemetry}
-                title="Refresh system health, model metrics, and users"
+                disabled={loadingTelemetry || loadingUsers}
+                title="Refresh telemetry, model metrics, urban analytics, and users"
                 aria-label="Refresh telemetry"
                 style={{ padding: "6px 10px", fontSize: 12 }}
               >
-                <RefreshCw size={13} className={loadingTelemetry ? "spin" : ""} />
+                <RefreshCw size={13} className={loadingTelemetry || loadingUsers ? "spin" : ""} />
                 Refresh
               </button>
             </div>
@@ -406,15 +416,15 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
               </SlidingSegmentButton>
             </SlidingSegmentGroup>
           </div>
-        </section>
+        </header>
 
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={subTab}
             className="pa-subview-enter"
-            initial={{ opacity: 0, x: tabDir * 18 }}
+            initial={{ opacity: 0, x: tabDir * 16 }}
             animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: tabDir * -14 }}
+            exit={{ opacity: 0, x: tabDir * -12 }}
             transition={{
               x: { type: "spring", stiffness: 400, damping: 34, mass: 0.8 },
               opacity: { duration: 0.16 },
@@ -424,7 +434,6 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
               <SystemHealthPanel
                 health={health}
                 apiLatencyMs={apiLatencyMs}
-                loadingTelemetry={loadingTelemetry}
                 telemetryError={telemetryError}
                 summary={summary}
                 modelHealth={modelHealth}
@@ -438,7 +447,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
               <>
                 <div className="three-col">
                   <div className="kpi-box">
-                    <div className="kpi-label">Total Registered Accounts</div>
+                    <div className="kpi-label">Total Accounts</div>
                     <div className="kpi-value num">
                       <AnimatedNumber value={usersData?.total_users ?? 0} />
                     </div>
@@ -463,17 +472,11 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                 <section className="pa-card">
                   <div className="pa-card-title">
                     <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <Users size={16} color="#BEF264" /> Registered Accounts ({usersData?.total_users ?? 0})
+                      <Users size={16} color="#BEF264" /> Registered Accounts
                     </span>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={loadUsers}
-                      disabled={loadingUsers}
-                      style={{ padding: "6px 10px", fontSize: 12 }}
-                    >
-                      <RefreshCw size={13} className={loadingUsers ? "spin" : ""} /> Refresh
-                    </button>
+                    <span className={`pill ${authMode === "local_dev" ? "pill-mod" : "pill-high"}`}>
+                      {authMode === "local_dev" ? "Local Fallback Mode" : "Azure ADLS Auth"}
+                    </span>
                   </div>
 
                   <div className="table-scroll">
@@ -519,7 +522,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                 </section>
               </>
             ) : subTab === "urban" ? (
-              <UrbanPlannerPanel onOpenCarpark={onOpenCarpark} />
+              <UrbanPlannerPanel onOpenCarpark={onOpenCarpark} refreshToken={refreshToken} />
             ) : subTab === "historical" ? (
               <>
                 {/* 4-KPI 7-Week Gold Historical Summary */}
@@ -573,8 +576,8 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                       {diurnalExtremes
                         ? `${DAY_SHORT[diurnalExtremes.peak.day_of_week]} ${String(
                             diurnalExtremes.peak.hour_of_day_sgt
-                          ).padStart(2, "0")}:00 SGT (occupied)`
-                        : "Computing diurnal peak"}
+                          ).padStart(2, "0")}:00 SGT occupied`
+                        : "Computing peak"}
                     </div>
                   </div>
 
@@ -590,113 +593,30 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                         ? `${DAY_SHORT[diurnalExtremes.trough.day_of_week]} ${String(
                             diurnalExtremes.trough.hour_of_day_sgt
                           ).padStart(2, "0")}:00 SGT free`
-                        : goldUniqueCarparks
-                        ? `${goldUniqueCarparks.toLocaleString()} carparks`
-                        : "Computing diurnal trough"}
+                        : "Computing trough"}
                     </div>
                   </div>
                 </div>
 
-                {/* Interactive Typical Availability by Day & Hour */}
+                {/* Full 7x24 Interactive Heatmap with Inline Selected-Slot Readout */}
                 <section className="pa-card">
-                  <div className="pa-card-title">
-                    <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <Calendar size={16} color="#38BDF8" /> Typical Parking Availability by Day &amp; Hour
-                    </span>
-                    <span className="pill pill-historical">Historical 7-week average (not ML forecast)</span>
-                  </div>
-
-                  <div className="two-col" style={{ alignItems: "center" }}>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                      <div>
-                        <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 6 }}>
-                          Day of week
-                        </div>
-                        <SlidingSegmentGroup
-                          activeKey={String(selectedDay)}
-                          tone="lime-soft"
-                          className="day-segment"
-                          role="group"
-                          aria-label="Day of week"
-                        >
-                          {DAY_SHORT.map((name, idx) => (
-                            <SlidingSegmentButton
-                              key={name}
-                              slideKey={String(idx)}
-                              className={`day-seg-btn ${selectedDay === idx ? "active" : ""}`}
-                              onClick={() => setSelectedDay(idx)}
-                            >
-                              {name}
-                            </SlidingSegmentButton>
-                          ))}
-                        </SlidingSegmentGroup>
-                      </div>
-
-                      <div>
-                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 6 }}>
-                          <span style={{ color: "var(--text-muted)" }}>Hour of day (SGT)</span>
-                          <strong className="num">{String(selectedHour).padStart(2, "0")}:00 SGT</strong>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={23}
-                          value={selectedHour}
-                          onChange={(e) => setSelectedHour(Number(e.target.value))}
-                          style={{ width: "100%", accentColor: "#38BDF8" }}
-                        />
-                      </div>
-                    </div>
-
-                    <div
-                      style={{
-                        background: "var(--bg)",
-                        border: "1px solid var(--border)",
-                        borderRadius: "var(--radius-md)",
-                        padding: 18,
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        gap: 14,
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      <div>
-                        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                          {DAY_NAMES[selectedDay]} at {String(selectedHour).padStart(2, "0")}:00 SGT
-                        </div>
-                        <div className="num" style={{ fontSize: 34, fontWeight: 800, color: "var(--historical)", marginTop: 4 }}>
-                          {typicalFreeSelected !== undefined ? (
-                            <>
-                              <AnimatedNumber value={typicalFreeSelected} decimals={1} />%
-                            </>
-                          ) : (
-                            "-"
-                          )}
-                        </div>
-                        <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
-                          Typical island-wide free car lots (capacity-weighted)
-                        </div>
-                      </div>
-                      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2, fontSize: 12, color: "var(--text-muted)" }}>
+                  <div className="pa-card-title" style={{ marginBottom: 12 }}>
+                    <div>
+                      <span>Weekly Availability Heatmap (% Free Lots, SGT)</span>
+                      <div className="muted-meta-line num">
+                        <span>Click any cell to inspect</span>
+                        <span>·</span>
                         <span>
-                          Based on <strong className="num">{gold?.overview.total_hours?.toLocaleString() ?? "-"}</strong>{" "}
-                          verified hourly slots
-                        </span>
-                        <span className="num">
-                          {gold?.overview.first_slot_sgt?.slice(0, 10) ?? "-"} to{" "}
-                          {gold?.overview.last_slot_sgt?.slice(0, 10) ?? "-"}
+                          7-week historical average ({gold?.overview.total_hours?.toLocaleString() ?? "-"} verified slots)
                         </span>
                       </div>
                     </div>
-                  </div>
-                </section>
-
-                {/* Full 7x24 Diurnal Free-Lot Heatmap */}
-                <section className="pa-card">
-                  <div className="pa-card-title">
-                    <span>Weekly Availability Heatmap (% Free Lots, Capacity-Weighted SGT)</span>
-                    <span className="pill pill-historical num">CETAS {gold?.cetas_version ?? "-"}</span>
+                    <div className="pill pill-historical num">
+                      {DAY_SHORT[selectedDay]} {String(selectedHour).padStart(2, "0")}:00 SGT:{" "}
+                      <strong>
+                        {typicalFreeSelected !== undefined ? `${typicalFreeSelected.toFixed(1)}% free` : "-"}
+                      </strong>
+                    </div>
                   </div>
                   {gold?.diurnal_profile?.length ? (
                     <div className="heatmap-wrap">
@@ -714,13 +634,14 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                             </div>
                             {Array.from({ length: 24 }, (_, h) => {
                               const freePct = diurnalFreeMap.get(`${dIdx}-${h}`);
+                              const rounded = freePct !== undefined ? Math.round(freePct) : undefined;
                               return (
                                 <div
                                   key={h}
                                   className="hm-cell"
                                   style={{
                                     background:
-                                      freePct !== undefined ? freeHeatColor(freePct) : "#1c273b",
+                                      rounded !== undefined ? freeHeatColor(rounded) : "#1c273b",
                                     outline:
                                       dIdx === selectedDay && h === selectedHour
                                         ? "2px solid #BEF264"
@@ -735,7 +656,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                                     freePct !== undefined ? `${freePct.toFixed(1)}% free` : "N/A"
                                   }`}
                                 >
-                                  {freePct !== undefined ? Math.round(freePct) : ""}
+                                  {rounded !== undefined ? rounded : ""}
                                 </div>
                               );
                             })}
@@ -754,8 +675,8 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                 <div className="two-col">
                   <section className="pa-card">
                     <div className="pa-card-title">
-                      <span>Recent 24-Hour Island Free-Lot Trend (%)</span>
-                      <span className="pill pill-historical">169h Feature Cache</span>
+                      <span>Recent 24-Hour Free-Lot Trend (%)</span>
+                      <span className="muted-meta-inline">169h Feature Cache</span>
                     </div>
                     <div style={{ width: "100%", height: 220 }}>
                       <ResponsiveContainer>
@@ -786,25 +707,23 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
 
                   <section className="pa-card">
                     <div className="pa-card-title">
-                      <span>Average Occupancy by HDB Car Park Type</span>
-                      {goldUniqueCarparks ? (
-                        <span className="pill num">{goldUniqueCarparks.toLocaleString()} sites</span>
-                      ) : null}
+                      <span>Avg Occupancy by Car Park Type</span>
+                      <span className="muted-meta-inline num">7-week Gold</span>
                     </div>
                     <div style={{ width: "100%", height: 220 }}>
                       <ResponsiveContainer>
                         <BarChart
-                          data={(gold?.parking_type_summary ?? []).slice(0, 6)}
+                          data={goldTypeChart}
                           layout="vertical"
-                          margin={{ top: 4, right: 16, left: 16, bottom: 0 }}
+                          margin={{ top: 4, right: 16, left: 6, bottom: 0 }}
                         >
                           <CartesianGrid stroke="#243247" strokeDasharray="3 3" />
                           <XAxis type="number" domain={[0, 100]} tick={{ fill: "#94A3B8", fontSize: 11 }} unit="%" />
                           <YAxis
                             type="category"
-                            dataKey="car_park_type"
-                            width={130}
-                            tick={{ fill: "#CBD5E1", fontSize: 10 }}
+                            dataKey="label"
+                            width={108}
+                            tick={{ fill: "#CBD5E1", fontSize: 11 }}
                           />
                           <Tooltip
                             contentStyle={{
@@ -821,130 +740,129 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                   </section>
                 </div>
 
-                {/* Pressure Ranking Tables */}
-                <div className="two-col">
-                  <section className="pa-card">
-                    <div className="pa-card-title">Busiest Car Parks (7-Week Historical)</div>
-                    <div className="table-scroll">
-                      <table className="data-table">
-                        <thead>
-                          <tr>
-                            <th>Code</th>
-                            <th>Address</th>
-                            <th>Avg Occ</th>
-                            <th>Near Full</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {(gold?.top_high_pressure_carparks ?? []).slice(0, 8).map((r) => (
-                            <tr key={r.carpark_number} style={{ cursor: "pointer" }} onClick={() => onOpenCarpark(r.carpark_number)}>
-                              <td>
-                                <strong className="num">{r.carpark_number}</strong>
-                              </td>
-                              <td style={{ color: "var(--text-muted)" }}>{r.address}</td>
-                              <td className="num" style={{ color: "var(--avail-low)", fontWeight: 600 }}>
-                                {Number(r.avg_occupancy_pct).toFixed(1)}%
-                              </td>
-                              <td className="num">{Number(r.pct_hours_near_full).toFixed(1)}%</td>
+                {/* Collapsible Raw Gold Extreme Site Lists (avoids 380px of static 0%/100% noise by default) */}
+                <details className="pa-accordion">
+                  <summary>
+                    <span>Raw 7-Week Extreme Occupancy Sites (Gold CETAS)</span>
+                    <span className="muted-meta-inline" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      Includes static 0%/100% sensors <ChevronDown size={14} />
+                    </span>
+                  </summary>
+                  <div className="two-col">
+                    <div>
+                      <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 8 }}>
+                        Highest Avg Occupancy
+                      </div>
+                      <div className="table-scroll">
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th>Code</th>
+                              <th>Address</th>
+                              <th>Avg Occ</th>
+                              <th>Near Full</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                          </thead>
+                          <tbody>
+                            {(gold?.top_high_pressure_carparks ?? []).slice(0, 8).map((r) => (
+                              <tr key={r.carpark_number} style={{ cursor: "pointer" }} onClick={() => onOpenCarpark(r.carpark_number)}>
+                                <td><strong className="num">{r.carpark_number}</strong></td>
+                                <td style={{ color: "var(--text-muted)" }}>{r.address}</td>
+                                <td className="num" style={{ color: "var(--avail-low)", fontWeight: 600 }}>
+                                  {Number(r.avg_occupancy_pct).toFixed(1)}%
+                                </td>
+                                <td className="num">{Number(r.pct_hours_near_full).toFixed(1)}%</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
-                  </section>
 
-                  <section className="pa-card">
-                    <div className="pa-card-title">Most Consistently Available (7-Week Historical)</div>
-                    <div className="table-scroll">
-                      <table className="data-table">
-                        <thead>
-                          <tr>
-                            <th>Code</th>
-                            <th>Address</th>
-                            <th>Avg Free</th>
-                            <th>Capacity</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {(gold?.top_low_pressure_carparks ?? []).slice(0, 8).map((r) => (
-                            <tr key={r.carpark_number} style={{ cursor: "pointer" }} onClick={() => onOpenCarpark(r.carpark_number)}>
-                              <td>
-                                <strong className="num">{r.carpark_number}</strong>
-                              </td>
-                              <td style={{ color: "var(--text-muted)" }}>{r.address}</td>
-                              <td className="num" style={{ color: "var(--avail-high)", fontWeight: 600 }}>
-                                {(100 - Number(r.avg_occupancy_pct)).toFixed(1)}%
-                              </td>
-                              <td className="num">{Math.round(r.avg_total_lots)} lots</td>
+                    <div>
+                      <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 8 }}>
+                        Lowest Avg Occupancy
+                      </div>
+                      <div className="table-scroll">
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th>Code</th>
+                              <th>Address</th>
+                              <th>Avg Free</th>
+                              <th>Capacity</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                          </thead>
+                          <tbody>
+                            {(gold?.top_low_pressure_carparks ?? []).slice(0, 8).map((r) => (
+                              <tr key={r.carpark_number} style={{ cursor: "pointer" }} onClick={() => onOpenCarpark(r.carpark_number)}>
+                                <td><strong className="num">{r.carpark_number}</strong></td>
+                                <td style={{ color: "var(--text-muted)" }}>{r.address}</td>
+                                <td className="num" style={{ color: "var(--avail-high)", fontWeight: 600 }}>
+                                  {(100 - Number(r.avg_occupancy_pct)).toFixed(1)}%
+                                </td>
+                                <td className="num">{Math.round(r.avg_total_lots)} lots</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
-                  </section>
-                </div>
+                  </div>
+                </details>
               </>
             ) : (
               <>
-                {/* Active Production Model & Closed-Loop Drift Health */}
+                {/* Compact Active Production Model Card (Zero Pill Soup) */}
                 <section className="pa-card">
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 12 }}>
                     <div>
-                      <div style={{ fontSize: 12, color: "var(--forecast)", fontWeight: 700, textTransform: "uppercase" }}>
-                        Active Production Model (Azure ML + ADLS Registry)
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <h2 style={{ fontSize: 18, fontWeight: 800 }}>
+                          {m?.model_type ? `${m.model_type} v2 Ensemble` : "Loading model..."}
+                        </h2>
+                        <span
+                          className="muted-meta-inline num"
+                          title={m?.model_version ?? undefined}
+                        >
+                          v{shortVersion(m?.model_version)}
+                        </span>
                       </div>
-                      <h2 style={{ fontSize: 19, marginTop: 4 }}>
-                        {m?.model_type ?? "Loading..."} ({m?.model_format ?? "-"})
-                      </h2>
-                      <div className="num" style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 3 }}>
-                        Version {m?.model_version ?? "-"} · {m?.features?.length ?? "-"} features ·{" "}
-                        {m?.cohort_size?.toLocaleString() ?? "-"} carparks ({m?.cohort_scope ?? "cohort"}) ·
-                        Horizons {(m?.supported_horizons_hours ?? [1]).map((h) => `+${h}h`).join("/")}
-                      </div>
-                      {m?.enrichment_sources && (
-                        <div className="area-chips" style={{ marginTop: 8, gap: 6 }}>
-                          <span className="pill num">
-                            HDB Catalog: {m.enrichment_sources.hdb_catalog_carparks?.toLocaleString() ?? "-"}
-                          </span>
-                          {m.enrichment_sources.sg_public_holidays_enabled && (
-                            <span className="pill">SG MOM Holidays</span>
-                          )}
-                          <span className="pill num">
-                            NEA Rainfall: {m.enrichment_sources.nea_rainfall_hours_loaded?.toLocaleString() ?? "-"}h
-                          </span>
-                          {m.live_compaction?.total_date_partitions ? (
-                            <span className="pill pill-historical num">
-                              Live Compacted: {m.live_compaction.total_date_partitions} day(s)
+                      <div className="muted-meta-line num">
+                        <span>{m?.features?.length ?? "-"} features</span>
+                        <span>·</span>
+                        <span>{m?.cohort_size?.toLocaleString() ?? "-"} dynamic carparks</span>
+                        <span>·</span>
+                        <span>
+                          Horizons {(m?.supported_horizons_hours ?? [1]).map((h) => `+${h}h`).join("/")}
+                        </span>
+                        {m?.enrichment_sources?.nea_rainfall_hours_loaded ? (
+                          <>
+                            <span>·</span>
+                            <span>
+                              HDB + NEA ({m.enrichment_sources.nea_rainfall_hours_loaded.toLocaleString()}h) + MOM Holidays
                             </span>
-                          ) : null}
-                        </div>
-                      )}
+                          </>
+                        ) : null}
+                      </div>
                     </div>
-                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                      <span className={`pill ${tierBadge.cls}`}>{tierBadge.label}</span>
-                      {d?.retrain_recommended ? (
-                        <span className="pill pill-low">
-                          <AlertTriangle size={12} /> Retrain Recommended (ADF Gate)
-                        </span>
-                      ) : d?.priority_tier && d.priority_tier !== "none" && d?.cooldown.in_cooldown ? (
-                        <span className="pill pill-mod">
-                          <AlertTriangle size={12} /> Suppressed by 48h Cooldown
-                        </span>
+
+                    <span className={`pill ${pillClassForLevel(driftStatus.level)}`}>
+                      {driftStatus.level === "healthy" ? (
+                        <ShieldCheck size={12} />
                       ) : (
-                        <span className="pill pill-high">
-                          <ShieldCheck size={12} /> Healthy · No Retrain Needed
-                        </span>
+                        <AlertTriangle size={12} />
                       )}
-                    </div>
+                      {driftStatus.label}
+                    </span>
                   </div>
+
                   {d?.decision_summary && (
                     <div
                       style={{
                         marginTop: 10,
-                        padding: "8px 11px",
-                        borderRadius: "var(--radius-sm)",
-                        background: "var(--bg)",
-                        border: "1px solid var(--border)",
+                        paddingTop: 10,
+                        borderTop: "1px solid var(--border)",
                         fontSize: 12,
                         color: "var(--text-muted)",
                       }}
@@ -954,26 +872,56 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                   )}
                 </section>
 
-                {/* Multi-Horizon & Quantile Calibration Table */}
-                {multiHorizonRows.length > 0 && (
-                  <section className="pa-card">
-                    <div className="pa-card-title">
-                      <span style={{ display: "flex", alignItems: "center", gap: 7 }}>
-                        <Layers size={15} color="#A78BFA" /> Multi-Horizon Accuracy &amp; P10–P90 Calibration (Unseen Test Week)
-                      </span>
-                      <span className="pill pill-forecast">Nominal 80% target coverage</span>
-                    </div>
+                {/* Consolidated Multi-Horizon & Multi-Vehicle Accuracy Card */}
+                <section className="pa-card">
+                  <div className="pa-card-title">
+                    <span style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                      <Layers size={15} color="#A78BFA" /> Multi-Horizon Test Accuracy &amp; P10–P90 Calibration
+                    </span>
+
+                    <SlidingSegmentGroup
+                      activeKey={vehicleTab}
+                      tone={vehicleTab === "C" ? "lime" : "violet"}
+                      className="segmented"
+                      role="group"
+                      aria-label="Vehicle lot type model"
+                    >
+                      <SlidingSegmentButton
+                        slideKey="C"
+                        className={`seg-btn ${vehicleTab === "C" ? "active-now" : ""}`}
+                        onClick={() => setVehicleTab("C")}
+                      >
+                        Car (C)
+                      </SlidingSegmentButton>
+                      <SlidingSegmentButton
+                        slideKey="Y"
+                        className={`seg-btn ${vehicleTab === "Y" ? "active-forecast" : ""}`}
+                        onClick={() => setVehicleTab("Y")}
+                      >
+                        Moto (Y)
+                      </SlidingSegmentButton>
+                      <SlidingSegmentButton
+                        slideKey="H"
+                        className={`seg-btn ${vehicleTab === "H" ? "active-forecast" : ""}`}
+                        onClick={() => setVehicleTab("H")}
+                      >
+                        Heavy (H)
+                      </SlidingSegmentButton>
+                    </SlidingSegmentGroup>
+                  </div>
+
+                  {vehicleTab === "C" ? (
                     <div className="table-scroll">
                       <table className="data-table">
                         <thead>
                           <tr>
                             <th>Horizon</th>
-                            <th>LightGBM Test MAE</th>
+                            <th>Test MAE</th>
                             <th>Persistence MAE</th>
                             <th>R&sup2;</th>
                             <th>Lots MAE</th>
-                            <th>P10–P90 Coverage</th>
-                            <th>Mean Band Width</th>
+                            <th>P10–P90 Cov.</th>
+                            <th>Band Width</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -993,7 +941,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                               <td className="num">{row.r2.toFixed(4)}</td>
                               <td className="num">{row.lots_mae.toFixed(2)} lots</td>
                               <td className="num" style={{ color: "var(--avail-high)", fontWeight: 600 }}>
-                                {row.coverage_pct !== null ? `${row.coverage_pct.toFixed(2)}%` : "-"}
+                                {row.coverage_pct !== null ? `${row.coverage_pct.toFixed(1)}%` : "-"}
                               </td>
                               <td className="num">
                                 {row.width_pp !== null ? `${row.width_pp.toFixed(2)} pp` : "-"}
@@ -1003,137 +951,93 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                         </tbody>
                       </table>
                     </div>
-                  </section>
-                )}
-
-                {/* Multi-Vehicle LightGBM Models (Car C · Motorcycle Y · Heavy H) */}
-                {auxModels && Object.keys(auxModels.lot_types ?? {}).length > 0 && (
-                  <section className="pa-card">
-                    <div className="pa-card-title">
-                      <span>Multi-Vehicle LightGBM Benchmark (Car C · Motorcycle Y · Heavy H)</span>
-                      <span className="pill pill-lime num">3 Dedicated Models · +1h/+2h/+3h</span>
-                    </div>
-                    <div className="table-scroll">
-                      <table className="data-table">
-                        <thead>
-                          <tr>
-                            <th>Vehicle Lot Type</th>
-                            <th>Cohort</th>
-                            <th>Features</th>
-                            <th>Test +1h MAE</th>
-                            <th>Test +2h / +3h</th>
-                            <th>Lots MAE</th>
-                            <th>Test R&sup2;</th>
-                            <th>Gain vs Persist.</th>
-                            <th>P10–P90 Cov.</th>
-                            <th>NEA Rain Gain</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {m?.test?.models?.lightgbm && (
+                  ) : selectedAux ? (
+                    <>
+                      <div className="kpi-grid num" style={{ marginBottom: 14 }}>
+                        <div className="kpi-box">
+                          <div className="kpi-label">Dynamic Cohort</div>
+                          <div className="kpi-value">{selectedAux.cohort_size}</div>
+                          <div className="kpi-sub">
+                            of {selectedAux.total_observed_carparks ?? "-"} observed · {selectedAux.feature_count} features
+                          </div>
+                        </div>
+                        <div className="kpi-box">
+                          <div className="kpi-label">Test +1h MAE</div>
+                          <div className="kpi-value" style={{ color: "var(--forecast)" }}>
+                            {selectedAux.test_mae_pp.toFixed(2)} pp
+                          </div>
+                          <div className="kpi-sub">
+                            {selectedAux.test_available_lots_mae.toFixed(2)} lots · R&sup2; {selectedAux.test_r2.toFixed(3)}
+                          </div>
+                        </div>
+                        <div className="kpi-box">
+                          <div className="kpi-label">Gain vs Persistence</div>
+                          <div className="kpi-value" style={{ color: "var(--avail-high)" }}>
+                            {selectedAux.test_mae_gain_vs_persistence_pct >= 0 ? "+" : ""}
+                            {selectedAux.test_mae_gain_vs_persistence_pct.toFixed(1)}%
+                          </div>
+                          <div className="kpi-sub">
+                            Persist. {selectedAux.test_persistence_mae_pp.toFixed(2)} pp
+                          </div>
+                        </div>
+                        <div className="kpi-box">
+                          <div className="kpi-label">NEA Rain Gain Share</div>
+                          <div className="kpi-value" style={{ color: "var(--historical)" }}>
+                            {selectedAux.rainfall_gain_share_pct.toFixed(2)}%
+                          </div>
+                          <div className="kpi-sub">
+                            P10–P90 +1h cov. {selectedAux.coverage_80_test_pct?.["1h"]?.toFixed(1) ?? "-"}%
+                          </div>
+                        </div>
+                      </div>
+                      <div className="table-scroll">
+                        <table className="data-table num">
+                          <thead>
                             <tr>
-                              <td style={{ fontWeight: 700, color: "var(--accent)" }}>Car (C)</td>
-                              <td className="num">{m.cohort_size.toLocaleString()}</td>
-                              <td className="num">{m.features.length}</td>
-                              <td className="num" style={{ fontWeight: 700, color: "var(--accent)" }}>
-                                {Number(m.test.models.lightgbm.occupancy_mae_pp).toFixed(2)} pp
-                              </td>
-                              <td className="num" style={{ color: "var(--text-muted)" }}>
-                                {m.multi_horizon?.["2h"]?.test?.occupancy_mae_pp?.toFixed(2) ?? "-"} /{" "}
-                                {m.multi_horizon?.["3h"]?.test?.occupancy_mae_pp?.toFixed(2) ?? "-"} pp
-                              </td>
-                              <td className="num">
-                                {Number(m.test.models.lightgbm.available_lots_mae).toFixed(2)} lots
-                              </td>
-                              <td className="num">{Number(m.test.models.lightgbm.r2).toFixed(4)}</td>
-                              <td className="num" style={{ color: "var(--avail-high)", fontWeight: 600 }}>
-                                {m.test.models.persistence?.occupancy_mae_pp
-                                  ? `+${(
-                                      (1 -
-                                        m.test.models.lightgbm.occupancy_mae_pp /
-                                          m.test.models.persistence.occupancy_mae_pp) *
-                                      100
-                                    ).toFixed(1)}%`
-                                  : "-"}
-                              </td>
-                              <td className="num">
-                                {m.multi_horizon?.["1h"]?.test_quantiles?.empirical_coverage_80_pct?.toFixed(1) ?? "-"}%
-                              </td>
-                              <td className="num" style={{ color: "var(--historical)" }}>
-                                {(
-                                  (m.feature_importance_gain_pct?.rainfall_island_mean_mm ?? 0) +
-                                  (m.feature_importance_gain_pct?.is_raining ?? 0)
-                                ).toFixed(2)}
-                                %
-                              </td>
+                              <th>Horizon</th>
+                              <th>Test MAE</th>
+                              <th>P10–P90 Coverage</th>
                             </tr>
-                          )}
-                          {(["Y", "H"] as const).map((lt) => {
-                            const info = auxModels.lot_types[lt];
-                            if (!info) return null;
-                            return (
-                              <tr key={lt}>
-                                <td style={{ fontWeight: 700, color: "var(--forecast)" }}>
-                                  {info.lot_type_label}
+                          </thead>
+                          <tbody>
+                            {(["1h", "2h", "3h"] as const).map((hKey) => (
+                              <tr key={hKey}>
+                                <td style={{ fontWeight: 700, color: "var(--forecast)" }}>+{hKey}</td>
+                                <td style={{ fontWeight: 700 }}>
+                                  {hKey === "1h"
+                                    ? `${selectedAux.test_mae_pp.toFixed(2)} pp`
+                                    : selectedAux.multi_horizon_test_mae_pp?.[hKey] !== undefined
+                                    ? `${selectedAux.multi_horizon_test_mae_pp[hKey].toFixed(2)} pp`
+                                    : "-"}
                                 </td>
-                                <td className="num">
-                                  {info.cohort_size.toLocaleString()}
-                                  {info.total_observed_carparks
-                                    ? ` / ${info.total_observed_carparks}`
-                                    : ""}
-                                </td>
-                                <td className="num">{info.feature_count}</td>
-                                <td className="num" style={{ fontWeight: 700, color: "var(--forecast)" }}>
-                                  {info.test_mae_pp.toFixed(2)} pp
-                                </td>
-                                <td className="num" style={{ color: "var(--text-muted)" }}>
-                                  {info.multi_horizon_test_mae_pp?.["2h"]?.toFixed(2) ?? "-"} /{" "}
-                                  {info.multi_horizon_test_mae_pp?.["3h"]?.toFixed(2) ?? "-"} pp
-                                </td>
-                                <td className="num">{info.test_available_lots_mae.toFixed(2)} lots</td>
-                                <td className="num">{info.test_r2.toFixed(4)}</td>
-                                <td
-                                  className="num"
-                                  style={{
-                                    color:
-                                      info.test_mae_gain_vs_persistence_pct >= 0
-                                        ? "var(--avail-high)"
-                                        : "var(--avail-mod)",
-                                    fontWeight: 600,
-                                  }}
-                                >
-                                  {info.test_mae_gain_vs_persistence_pct >= 0 ? "+" : ""}
-                                  {info.test_mae_gain_vs_persistence_pct.toFixed(1)}%
-                                </td>
-                                <td className="num">
-                                  {info.coverage_80_test_pct?.["1h"]?.toFixed(1) ?? "-"}%
-                                </td>
-                                <td className="num" style={{ color: "var(--historical)" }}>
-                                  {info.rainfall_gain_share_pct.toFixed(2)}%
+                                <td style={{ color: "var(--avail-high)", fontWeight: 600 }}>
+                                  {selectedAux.coverage_80_test_pct?.[hKey] !== undefined
+                                    ? `${selectedAux.coverage_80_test_pct[hKey].toFixed(1)}%`
+                                    : "-"}
                                 </td>
                               </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  ) : (
+                    <div style={{ color: "var(--text-muted)", fontSize: 13 }}>
+                      Auxiliary model metrics are not available yet.
                     </div>
-                    <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 8 }}>
-                      All three vehicle models are evaluated on the exact same 7-week Singapore archive
-                      (4w train / 1w val / 1w test, static sensors excluded strictly on training split)
-                      with zero-leakage exact-hour lags and NEA rainfall ablation.
-                    </div>
-                  </section>
-                )}
+                  )}
+                </section>
 
+                {/* Validation Benchmark + 3-Tier Drift Monitor */}
                 <div className="two-col">
-                  {/* LightGBM vs HistGB vs Baselines */}
                   <section className="pa-card">
                     <div className="pa-card-title">
-                      <span>Full-Island +1h Benchmark: Validation MAE (pp)</span>
+                      <span>Validation +1h MAE Comparison (pp)</span>
+                      <span className="muted-meta-inline">Lower is better</span>
                     </div>
                     {comparisonRows.length > 0 && (
                       <>
-                        <div style={{ width: "100%", height: 210 }}>
+                        <div style={{ width: "100%", height: 195 }}>
                           <ResponsiveContainer>
                             <BarChart data={comparisonRows} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
                               <CartesianGrid stroke="#243247" strokeDasharray="3 3" />
@@ -1183,13 +1087,12 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                     )}
                   </section>
 
-                  {/* Drift & Performance Monitor (3-Tier + Rolling 24h PSI) */}
                   <section className="pa-card" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                     <div className="pa-card-title" style={{ marginBottom: 0 }}>
                       <span style={{ display: "flex", alignItems: "center", gap: 7 }}>
                         <Activity size={15} color="#A78BFA" /> 3-Tier Drift Monitor
                       </span>
-                      <span className="pill pill-historical num">
+                      <span className="muted-meta-inline num">
                         {d?.input_drift?.window_mode === "rolling_24h"
                           ? `Rolling ${d.input_drift.window_hours_used ?? 24}h PSI`
                           : "Single-hour PSI"}
@@ -1220,7 +1123,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                             : "-"}
                         </div>
                         <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                          Prediction PSI: {d?.prediction_drift.psi?.toFixed(3) ?? "-"} ({d?.prediction_drift.status ?? "-"})
+                          Pred PSI {d?.prediction_drift.psi?.toFixed(3) ?? "-"} ({d?.prediction_drift.status ?? "-"})
                         </div>
                       </div>
                     </div>
@@ -1229,9 +1132,9 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                       <table className="data-table">
                         <thead>
                           <tr>
-                            <th>Monitored Feature</th>
-                            <th>Rolling 24h PSI</th>
-                            <th>1h Diagnostic</th>
+                            <th>Feature</th>
+                            <th>24h PSI</th>
+                            <th>1h PSI</th>
                             <th>Status</th>
                           </tr>
                         </thead>
@@ -1263,44 +1166,50 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                   </section>
                 </div>
 
-                {/* Global Feature Importance (Gain %) */}
+                {/* Top 6 Global Feature Importances (Sqrt visual scale for legibility) */}
                 {topGainFeatures.length > 0 && (
                   <section className="pa-card">
                     <div className="pa-card-title">
-                      <span>Top 10 Global Feature Importances (LightGBM Gain %)</span>
-                      <span className="pill num">{m?.features?.length ?? 27} Total Features</span>
+                      <span>Top 6 Feature Importances (LightGBM Gain %)</span>
+                      <span className="muted-meta-inline num">
+                        {m?.features?.length ?? 27} total features · sqrt-scaled bars
+                      </span>
                     </div>
-                    <div className="two-col" style={{ gap: 12 }}>
-                      {topGainFeatures.map(({ feature, pct }) => (
-                        <div key={feature} className="shap-row">
-                          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}>
-                            <span className="num" style={{ color: "var(--text)" }}>{feature}</span>
-                            <span className="num" style={{ color: "var(--accent)", fontWeight: 600 }}>
-                              {pct.toFixed(2)}%
-                            </span>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
+                      {topGainFeatures.map(({ feature, pct }) => {
+                        const visualWidth = Math.min(100, Math.max(4, Math.sqrt(Math.max(0, pct)) * 10));
+                        return (
+                          <div key={feature} className="shap-row">
+                            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}>
+                              <span className="num" style={{ color: "var(--text)" }}>{feature}</span>
+                              <span className="num" style={{ color: pct >= 5 ? "var(--accent)" : "var(--forecast)", fontWeight: 600 }}>
+                                {pct.toFixed(2)}%
+                              </span>
+                            </div>
+                            <div className="shap-bar-track">
+                              <div
+                                className="shap-bar-fill"
+                                style={{
+                                  width: `${visualWidth}%`,
+                                  background: pct >= 5 ? "#BEF264" : "#A78BFA",
+                                }}
+                              />
+                            </div>
                           </div>
-                          <div className="shap-bar-track">
-                            <div
-                              className="shap-bar-fill"
-                              style={{
-                                width: `${Math.min(100, Math.max(2, pct))}%`,
-                                background: pct >= 5 ? "#BEF264" : "#A78BFA",
-                              }}
-                            />
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </section>
                 )}
 
-                {/* Methodology & Caveats */}
-                <section className="pa-card">
-                  <div className="pa-card-title">
-                    <span style={{ display: "flex", alignItems: "center", gap: 7 }}>
-                      <Info size={16} color="#BEF264" /> Methodology, Data Sources &amp; Limitations
+                {/* Collapsible Methodology & Limitations */}
+                <details className="pa-accordion">
+                  <summary>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                      <Info size={15} color="#BEF264" /> Methodology, Data Sources &amp; Limitations
                     </span>
-                  </div>
+                    <ChevronDown size={15} color="var(--text-muted)" />
+                  </summary>
                   <div className="three-col" style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
                     <div>
                       <strong style={{ color: "var(--text)" }}>Cross-Domain Data Sources</strong>
@@ -1329,7 +1238,7 @@ export function InsightsView({ summary, modelHealth, onOpenCarpark, onRefreshCor
                       </p>
                     </div>
                   </div>
-                </section>
+                </details>
               </>
             )}
           </motion.div>

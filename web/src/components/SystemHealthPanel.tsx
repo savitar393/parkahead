@@ -10,7 +10,6 @@ import {
   RefreshCw,
   Server,
   ShieldAlert,
-  ShieldCheck,
   Sun,
 } from "lucide-react";
 import {
@@ -32,6 +31,7 @@ import {
 import { formatSgtHour } from "../utils/parking";
 import {
   formatAgeSeconds,
+  resolveDriftSummaryLabel,
   resolveFeedAgeSeconds,
   resolveObservedCarparks,
   type HealthLevel,
@@ -43,7 +43,6 @@ import { AnimatedNumber } from "./MotionPrimitives";
 interface Props {
   health: HealthResponse | null;
   apiLatencyMs: number | null;
-  loadingTelemetry: boolean;
   telemetryError: string | null;
   summary: SummaryResponse | null;
   modelHealth: ModelHealthResponse | null;
@@ -70,7 +69,6 @@ function pillClassForState(state: HealthLevel): string {
 export function SystemHealthPanel({
   health,
   apiLatencyMs,
-  loadingTelemetry,
   telemetryError,
   summary,
   modelHealth,
@@ -104,29 +102,24 @@ export function SystemHealthPanel({
     summary?.forecast_summary?.scored_count ??
     0;
   const drift = modelHealth?.drift_report;
+  const driftStatus = resolveDriftSummaryLabel(drift);
 
   const ingestSeries = useMemo(() => {
     return (summary?.recent_24h_trend ?? []).map((pt) => ({
       hour: pt.hour_slot_sgt.slice(11, 16),
       carparks: pt.carparks_observed,
-      freePct:
-        pt.occupancy_rate !== null
-          ? Number(((1 - pt.occupancy_rate) * 100).toFixed(1))
-          : null,
     }));
   }, [summary?.recent_24h_trend]);
 
   const ingestStats = useMemo(() => {
     const counts = ingestSeries.map((d) => d.carparks).filter((n) => n > 0);
     if (!counts.length) return null;
-    const min = Math.min(...counts);
-    const max = Math.max(...counts);
     const avg = Math.round(counts.reduce((acc, v) => acc + v, 0) / counts.length);
-    return { min, max, avg, slots: counts.length };
+    return { avg, slots: counts.length };
   }, [ingestSeries]);
 
   const vehicleCoverage = useMemo(() => {
-    const carTotal = observedCp || modelHealth?.active_model?.cohort_size || 0;
+    const carCohort = modelHealth?.active_model?.cohort_size || observedCp || 0;
     const moto = modelHealth?.aux_models?.lot_types?.Y;
     const heavy = modelHealth?.aux_models?.lot_types?.H;
     const rows = [
@@ -134,29 +127,36 @@ export function SystemHealthPanel({
         code: "C",
         label: "Car (C)",
         scored: fcScored,
-        total: carTotal,
+        cohort: observedCp || carCohort,
+        note: "island-wide",
         color: "#BEF264",
       },
       {
         code: "Y",
         label: "Motorcycle (Y)",
         scored: moto?.live_scored_count ?? 0,
-        total: moto?.live_total_carparks ?? moto?.cohort_size ?? 0,
+        cohort: moto?.cohort_size ?? 0,
+        note: "dynamic cohort",
         color: "#A78BFA",
       },
       {
         code: "H",
         label: "Heavy Vehicle (H)",
         scored: heavy?.live_scored_count ?? 0,
-        total: heavy?.live_total_carparks ?? heavy?.cohort_size ?? 0,
+        cohort: heavy?.cohort_size ?? 0,
+        note: "dynamic cohort",
         color: "#38BDF8",
       },
     ];
     return rows.map((r) => ({
       ...r,
-      pct: r.total > 0 ? Math.min(100, (r.scored / r.total) * 100) : 0,
+      pct: r.cohort > 0 ? Math.min(100, (r.scored / r.cohort) * 100) : 0,
     }));
   }, [observedCp, fcScored, modelHealth]);
+
+  const quarantinedIds = dq?.sample_constant_full_ids ?? [];
+  const visibleQuarantined = quarantinedIds.slice(0, 6);
+  const extraQuarantinedCount = Math.max(0, stuckFull - visibleQuarantined.length);
 
   const handleRunInference = async () => {
     setOpsRunning("infer");
@@ -201,11 +201,11 @@ export function SystemHealthPanel({
         </div>
       )}
 
-      {/* Top 4-KPI Operational Summary */}
+      {/* Top 4-KPI Operational Summary (2x2 on mobile) */}
       <div className="kpi-grid">
         <div className="kpi-box">
           <div className="kpi-label" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <Server size={13} color="var(--avail-high)" /> Pipeline Status
+            <Server size={13} color="var(--avail-high)" /> SLA Health
           </div>
           <div
             className="kpi-value num"
@@ -223,38 +223,32 @@ export function SystemHealthPanel({
             {overall.healthyCount}/{overall.totalChecks} OK
           </div>
           <div className="kpi-sub num">
-            API RTT {apiLatencyMs !== null ? `${apiLatencyMs} ms` : "—"} · Feed age{" "}
-            {formatAgeSeconds(feedAge)}
+            RTT {apiLatencyMs !== null ? `${apiLatencyMs} ms` : "-"} · Age {formatAgeSeconds(feedAge)}
           </div>
         </div>
 
         <div className="kpi-box">
           <div className="kpi-label" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <Radio size={13} color="var(--accent)" /> Live HDB Coverage
+            <Radio size={13} color="var(--accent)" /> Live HDB Sites
           </div>
           <div className="kpi-value num">
-            {observedCp > 0 ? <AnimatedNumber value={observedCp} /> : "—"}
+            {observedCp > 0 ? <AnimatedNumber value={observedCp} /> : "-"}
           </div>
           <div className="kpi-sub num">
-            {observedCp > 0 ? `${okPct.toFixed(1)}% dynamic sensors` : "Awaiting snapshot"}
+            {observedCp > 0 ? `${okPct.toFixed(1)}% dynamic` : "Awaiting feed"}
             {summary?.total_lots ? ` · ${summary.total_lots.toLocaleString()} lots` : ""}
           </div>
         </div>
 
         <div className="kpi-box">
           <div className="kpi-label" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <Cpu size={13} color="var(--forecast)" /> Forecast &amp; Drift Gate
+            <Cpu size={13} color="var(--forecast)" /> ML Forecast
           </div>
           <div className="kpi-value num" style={{ color: "var(--forecast)" }}>
-            {fcScored > 0 ? <AnimatedNumber value={fcScored} /> : "—"}
+            {fcScored > 0 ? <AnimatedNumber value={fcScored} /> : "-"}
           </div>
           <div className="kpi-sub num">
-            {fc?.is_expired ? "Slot expired" : fc ? "Active slot" : "Loading"} ·{" "}
-            {drift?.retrain_recommended
-              ? "Retrain recommended"
-              : drift
-              ? "Drift gate clear"
-              : "Checking gate"}
+            {fc?.is_expired ? "Slot expired" : fc ? "Active slot" : "Loading"} · {driftStatus.label}
           </div>
         </div>
 
@@ -265,68 +259,56 @@ export function SystemHealthPanel({
             ) : (
               <Sun size={13} color="var(--avail-mod)" />
             )}{" "}
-            External Feeds (NEA &amp; LTA)
+            External Feeds
           </div>
           <div className="kpi-value num">
             {traffic?.lta_enabled && traffic.sampled_links > 0 ? (
               <>
                 <AnimatedNumber value={traffic.sampled_links} />{" "}
-                <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-muted)" }}>
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text-muted)" }}>
                   links
                 </span>
               </>
             ) : weather ? (
               `${weather.rainfall_island_mean_mm.toFixed(1)} mm/h`
             ) : (
-              "—"
+              "-"
             )}
           </div>
           <div className="kpi-sub num">
-            NEA {weather ? `${weather.station_count ?? 0} stn` : "—"} · LTA{" "}
-            {traffic?.lta_enabled ? `${traffic.incidents_count} incidents` : "standby"}
+            NEA {weather ? `${weather.station_count ?? 0} stn` : "-"} · LTA{" "}
+            {traffic?.lta_enabled ? `${traffic.incidents_count} inc.` : "standby"}
           </div>
         </div>
       </div>
 
-      {/* Admin Operations Control Strip */}
+      {/* Azure Subsystem Health & SLA Matrix + Inline Operator Controls */}
       <section className="pa-card">
-        <div className="ops-bar">
-          <div className="ops-meta">
-            <div className="ops-meta-title">
-              <ShieldCheck size={16} color="var(--accent)" />
-              <span>Admin Operations Control Plane</span>
+        <div className="sla-card-header">
+          <div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontFamily: "var(--font-heading)", fontSize: 15, fontWeight: 700 }}>
+              <Server size={16} color="#BEF264" /> Azure Subsystem Health &amp; SLA Checks
             </div>
-            <div className="ops-meta-sub num">
-              <span>Forecast target: {formatSgtHour(fc?.target_slot_sgt)}</span>
+            <div className="muted-meta-line num">
+              <span>Forecast target {formatSgtHour(fc?.target_slot_sgt)}</span>
               <span>·</span>
-              <span>Drift checked: {formatSgtHour(drift?.evaluated_at_utc)}</span>
+              <span>Drift checked {formatSgtHour(drift?.evaluated_at_utc)}</span>
               {summary?.gold_analytics?.cetas_version && (
                 <>
                   <span>·</span>
-                  <span>Gold CETAS {summary.gold_analytics.cetas_version}</span>
+                  <span>Gold {summary.gold_analytics.cetas_version}</span>
                 </>
               )}
               {modelHealth?.active_model?.live_compaction?.total_date_partitions ? (
                 <>
                   <span>·</span>
-                  <span>
-                    Compacted {modelHealth.active_model.live_compaction.total_date_partitions}d
-                  </span>
+                  <span>Compacted {modelHealth.active_model.live_compaction.total_date_partitions}d</span>
                 </>
               ) : null}
             </div>
           </div>
 
           <div className="ops-actions">
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => void onRefreshAll()}
-              disabled={loadingTelemetry || opsRunning !== null}
-            >
-              <RefreshCw size={13} className={loadingTelemetry ? "spin" : ""} />
-              Refresh Telemetry
-            </button>
             <button
               type="button"
               className="btn-secondary active-violet"
@@ -338,7 +320,7 @@ export function SystemHealthPanel({
               ) : (
                 <Play size={13} />
               )}
-              Run Batch Inference
+              Run Inference
             </button>
             <button
               type="button"
@@ -351,7 +333,7 @@ export function SystemHealthPanel({
               ) : (
                 <Activity size={13} />
               )}
-              Evaluate Drift Gate
+              Evaluate Drift
             </button>
           </div>
         </div>
@@ -363,7 +345,7 @@ export function SystemHealthPanel({
             className={`ops-status-banner ${
               opsFeedback.tone === "success" ? "ops-status-ok" : "ops-status-error"
             }`}
-            style={{ marginTop: 12 }}
+            style={{ marginBottom: 12 }}
           >
             {opsFeedback.tone === "success" ? (
               <CheckCircle2 size={15} style={{ flexShrink: 0 }} />
@@ -373,60 +355,54 @@ export function SystemHealthPanel({
             <span>{opsFeedback.text}</span>
           </div>
         )}
-      </section>
 
-      {/* Azure Subsystem Health & SLA Matrix */}
-      <section className="pa-card">
-        <div className="pa-card-title">
-          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <Server size={16} color="#BEF264" /> Real-Time Azure Subsystem Health &amp; SLA Checks
-          </span>
-          <span className={`pill num ${pillClassForState(overall.level)}`}>
-            {overall.label} ({overall.healthyCount}/{overall.totalChecks})
-          </span>
-        </div>
-
-        <div className="table-scroll">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Subsystem</th>
-                <th>Azure Component</th>
-                <th>Live Telemetry</th>
-                <th>SLA Target</th>
-                <th>Status</th>
+        <table className="data-table sla-table">
+          <thead>
+            <tr>
+              <th>Subsystem</th>
+              <th>Azure Component</th>
+              <th>Live Telemetry</th>
+              <th>SLA Target</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {checks.map((row) => (
+              <tr key={row.id}>
+                <td className="sla-col-name">
+                  <span style={{ fontWeight: 600 }}>{row.subsystem}</span>
+                  <span className={`pill sla-mobile-pill ${pillClassForState(row.state)}`}>
+                    {row.stateLabel}
+                  </span>
+                </td>
+                <td className="sla-col-comp" style={{ color: "var(--text-muted)" }}>
+                  {row.component}
+                </td>
+                <td className="num sla-col-metric" data-label="Live">
+                  {row.metric}
+                </td>
+                <td className="num sla-col-target" data-label="SLA" style={{ color: "var(--text-muted)" }}>
+                  {row.slaTarget}
+                </td>
+                <td className="sla-col-status">
+                  <span className={`pill ${pillClassForState(row.state)}`}>
+                    {row.stateLabel}
+                  </span>
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {checks.map((row) => (
-                <tr key={row.id}>
-                  <td style={{ fontWeight: 600 }}>{row.subsystem}</td>
-                  <td style={{ color: "var(--text-muted)" }}>{row.component}</td>
-                  <td className="num">{row.metric}</td>
-                  <td className="num" style={{ color: "var(--text-muted)" }}>
-                    {row.slaTarget}
-                  </td>
-                  <td>
-                    <span className={`pill ${pillClassForState(row.state)}`}>
-                      {row.stateLabel}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+            ))}
+          </tbody>
+        </table>
       </section>
 
       {/* 2-Column Operational Telemetry Charts */}
       <div className="two-col">
-        {/* 24-Hour Ingestion Stability */}
         <section className="pa-card">
           <div className="pa-card-title">
-            <span>24-Hour Pipeline Ingestion Stability</span>
-            <span className="pill pill-historical num">
+            <span>24-Hour Ingestion Stability</span>
+            <span className="muted-meta-inline num">
               {ingestStats
-                ? `${ingestStats.slots}/24h · avg ${ingestStats.avg.toLocaleString()} cp/hr`
+                ? `${ingestStats.slots}/24h slots · avg ${ingestStats.avg.toLocaleString()} cp/hr`
                 : "169h Feature Cache"}
             </span>
           </div>
@@ -466,13 +442,12 @@ export function SystemHealthPanel({
           )}
         </section>
 
-        {/* Live Sensor Quality Guard + Multi-Vehicle Coverage */}
         <section className="pa-card" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <div>
             <div className="pa-card-title" style={{ marginBottom: 10 }}>
-              <span>Live Sensor Data Quality (72h Window)</span>
-              <span className="pill pill-high num">
-                {observedCp > 0 ? `${okPct.toFixed(1)}% Healthy` : "—"}
+              <span>Sensor Quality (72h Window)</span>
+              <span className="muted-meta-inline num" style={{ color: "var(--avail-high)", fontWeight: 600 }}>
+                {observedCp > 0 ? `${okPct.toFixed(1)}% dynamic` : "-"}
               </span>
             </div>
 
@@ -506,10 +481,10 @@ export function SystemHealthPanel({
               </span>
             </div>
 
-            {(dq?.sample_constant_full_ids?.length ?? 0) > 0 && (
+            {visibleQuarantined.length > 0 && (
               <div style={{ marginTop: 10, display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
-                <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>Quarantined sample:</span>
-                {dq!.sample_constant_full_ids.slice(0, 8).map((cpId) => (
+                <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>Quarantined:</span>
+                {visibleQuarantined.map((cpId) => (
                   <button
                     key={cpId}
                     type="button"
@@ -520,13 +495,19 @@ export function SystemHealthPanel({
                     {cpId}
                   </button>
                 ))}
+                {extraQuarantinedCount > 0 && (
+                  <span className="num" style={{ fontSize: 11, color: "var(--text-subtle)" }}>
+                    +{extraQuarantinedCount} more
+                  </span>
+                )}
               </div>
             )}
           </div>
 
           <div style={{ borderTop: "1px solid var(--border)", paddingTop: 14 }}>
-            <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 10 }}>
-              Multi-Vehicle Live Scoring Coverage
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 10 }}>
+              <span style={{ fontSize: 12.5, fontWeight: 700 }}>Multi-Vehicle Live Scoring</span>
+              <span style={{ fontSize: 11, color: "var(--text-subtle)" }}>Dynamic trained cohorts</span>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
               {vehicleCoverage.map((row) => (
@@ -536,7 +517,7 @@ export function SystemHealthPanel({
                     <span className="num" style={{ color: "var(--text-muted)" }}>
                       <strong style={{ color: "var(--text)" }}>{row.scored.toLocaleString()}</strong>
                       {" / "}
-                      {row.total.toLocaleString()} ({row.pct.toFixed(0)}%)
+                      {row.cohort.toLocaleString()} ({row.pct.toFixed(0)}%)
                     </span>
                   </div>
                   <div className="shap-bar-track">
